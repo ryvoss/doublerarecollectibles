@@ -1,3 +1,4 @@
+import { affectsBusinessResource, notifyBusinessChange } from "../businessRefresh";
 import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, stockStatus, validReorderPoint } from "../../shared/inventoryOperations";
 import type { InventoryFilter, InventorySort } from "../../shared/inventoryOperations";
 import "./InventoryPage.css";
@@ -97,6 +98,7 @@ const money = (value: number) => new Intl.NumberFormat("en-US", {
 
 export default function InventoryPage() {
   const [items, setItems] = useState<InventoryItem[]>([]);
+  const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -130,6 +132,7 @@ export default function InventoryPage() {
         if (!controller.signal.aborted) {
           setItems(data.filter((item) => item.productType === "SEALED"));
           setPackInventory(packData);
+          setReady(true);
         }
       } catch (error) {
         if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Inventory could not be loaded.");
@@ -145,7 +148,6 @@ export default function InventoryPage() {
     if (selectedId === null) return;
     const controller = new AbortController();
     async function loadDetail() {
-      setDetail(null);
       setDetailError(null);
       try {
         const response = await adminFetch(`/api/inventory/${selectedId}`, {signal: controller.signal});
@@ -162,7 +164,9 @@ export default function InventoryPage() {
 
   const visibleItems = selectInventory(items, stockFilter, sort, search);
   useEffect(() => {
-    const reload = () => setRefresh(value => value + 1);
+    const reload = (event: Event) => {
+      if (affectsBusinessResource(event, "inventory")) setRefresh(value => value + 1);
+    };
     window.addEventListener("business-data-changed", reload);
     return () => window.removeEventListener("business-data-changed", reload);
   }, []);
@@ -186,7 +190,8 @@ export default function InventoryPage() {
       </div>
       {error && <p role="alert">{error}</p>}
       {message && <p className="inventory-success" role="status">{message}</p>}
-      {loading ? <p role="status">Loading inventory...</p> : !error && <>
+      {loading && <p role="status">{ready ? "Refreshing inventory..." : "Loading inventory..."}</p>}
+      {ready && <>
         <div className="metric-grid inventory-metrics">
           <Metric detail={`${items.filter((item) => item.unitsOnHand > 0).length} products in stock`} label="Units on Hand" value={String(items.reduce((sum, item) => sum + item.unitsOnHand, 0))} />
           <Metric detail="Not yet physically received" label="Inbound Units" value={String(items.reduce((sum, item) => sum + item.unitsInbound, 0))} />
@@ -240,7 +245,7 @@ export default function InventoryPage() {
                 <ReorderPointEditor key={item.productId} item={item} onClose={() => setEditingReorder(null)} onSaved={(reorderPoint) => {
                   setItems(current => current.map(product => product.productId === item.productId ? { ...product, reorderPoint } : product));
                   setEditingReorder(null); setMessage(`Reorder point saved for ${item.productName}.`);
-                  window.dispatchEvent(new Event("business-data-changed"));
+                  notifyBusinessChange("recommendations");
                 }} />
               </td></tr>}
               {selectedId === item.productId && <tr className="inventory-detail-row">
@@ -249,8 +254,9 @@ export default function InventoryPage() {
                     className="inventory-batch-section">
                     <h4 style={{margin: "0 0 6px", color: "#e5e5e7"}}>{item.productName} — Purchase Batches</h4>
                     <p style={{margin: "0 0 16px", color: "#898a91", fontSize: "12px"}}>Oldest purchase first (FIFO). Each batch keeps its own historical cost.</p>
-                    {detailError ? <p role="alert">{detailError}</p> : !detail || detail.product.id !== item.productId ?
-                      <p role="status">Loading batches...</p> : detail.batches.length === 0 ?
+                    {detailError && <p role="alert">{detailError} <button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
+                    {!detail || detail.product.id !== item.productId ?
+                      (!detailError && <p role="status">Loading batches...</p>) : detail.batches.length === 0 ?
                       <p>No inventory batches yet.</p> :
                       <div style={{display: "grid", gap: "12px"}}>
                         {detail.batches.map((batch) => <article key={batch.batchId}

@@ -1,3 +1,4 @@
+import { affectsBusinessResource } from "../businessRefresh";
 import { useEffect, useState } from "react";
 import { fetchReportData } from "../reportApi";
 import { filterInvestments, investmentReasons } from "../../shared/reinvestment";
@@ -48,7 +49,7 @@ export default function ReinvestmentInsights() {
   const [expanded, setExpanded] = useState<number | null>(null);
   const [report, setReport] = useState<ReinvestmentReport | null>(null);
   const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [refresh, setRefresh] = useState(0);
-  useEffect(() => { const listener = () => setRefresh(n => n + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
+  useEffect(() => { const listener = (event: Event) => affectsBusinessResource(event, "recommendations") && setRefresh(n => n + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setError("");
     void fetchReportData<ReinvestmentReport>(`/api/reports/reinvestment?horizon=${horizon}`, "Reinvestment insights could not be loaded.", controller.signal)

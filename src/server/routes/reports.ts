@@ -3,7 +3,7 @@ import { createReinvestmentHandler } from "../reporting/reinvestmentHandler";
 import { logServerError } from "../security/logging";
 import { Router } from "express";
 import { prisma } from "../prisma";
-import { calculateBusinessPosition, captureBusinessPositionSnapshot } from "../services/businessPosition";
+import { calculateBusinessPosition, captureBusinessPositionSnapshot, projectBusinessPositionHistory } from "../services/businessPosition";
 import { aggregatePackPerformance, emptyPackPerformanceSummary, loadPackPerformance } from "../reporting/packPerformance";
 
 const router = Router();
@@ -23,31 +23,7 @@ router.get("/business-position-snapshots", async (req, res) => {
     if (interval !== "weekly" && interval !== "monthly") { res.status(400).json({ error: "interval must be weekly or monthly." }); return; }
     await captureBusinessPositionSnapshot();
     const snapshots = await prisma.businessPositionSnapshot.findMany({ orderBy: { snapshotDate: "asc" } });
-    const grouped = new Map<string, typeof snapshots[number]>();
-    for (const snapshot of snapshots) {
-      const date = new Date(snapshot.snapshotDate);
-      let period: string;
-      if (interval === "monthly") period = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-      else {
-        const monday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-        monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
-        period = monday.toISOString().slice(0, 10);
-      }
-      grouped.set(period, snapshot);
-    }
-    res.json([...grouped.entries()].map(([period, snapshot]) => ({
-      period, snapshotDate: snapshot.snapshotDate, snapshotAt: snapshot.snapshotAt,
-      totalBusinessFunds: Number(snapshot.totalBusinessFunds), sealedFunds: Number(snapshot.sealedFunds), singlesFunds: Number(snapshot.singlesFunds),
-      supplierCreditBalance: Number(snapshot.supplierCreditBalance),
-      sealedInventoryCost: Number(snapshot.sealedInventoryCost),
-      sealedInventoryOnHandCost: Number(snapshot.sealedInventoryOnHandCost),
-      sealedInventoryInboundCost: Number(snapshot.sealedInventoryInboundCost),
-      singlesInventoryValue: snapshot.singlesInventoryValue === null ? null : Number(snapshot.singlesInventoryValue),
-      totalBusinessValue: snapshot.totalBusinessValue === null ? null : Number(snapshot.totalBusinessValue), sealedExpectedRetail: Number(snapshot.sealedExpectedRetail),
-      expectedPricingComplete: snapshot.expectedPricingComplete,
-      missingExpectedPriceProducts: snapshot.missingExpectedPriceProducts,
-      missingExpectedPriceUnits: snapshot.missingExpectedPriceUnits,
-    })));
+    res.json(projectBusinessPositionHistory(snapshots, interval));
   } catch (error) { logServerError("Failed to load business position snapshots:", error); res.status(500).json({ error: "Failed to load business position snapshots." }); }
 });
 

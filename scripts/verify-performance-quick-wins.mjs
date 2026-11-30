@@ -13,6 +13,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import Reports from './src/client/pages/ReportsPage';
 import App from './src/App';
+import RootApp from './src/RootApp';
 import Editor from './src/client/components/StorefrontContentManager';
 import { PublicCatalogProvider, usePublicCatalog } from './src/client/public/PublicCatalog';
 window.React = React;
@@ -21,10 +22,16 @@ const editor = createRoot(document.getElementById('editor'));
 window.requests = [];
 window.pending = [];
 window.holdPerformance = false;
+window.holdFunds = false;
+window.failLedger = false;
+window.fundsResponses = [];
+window.stockItem = {productId:7,itemId:'BOX-7',productName:'Fixture Box',productType:'SEALED',unitsReceived:5,unitsSold:0,unitsOnHand:5,inventoryValue:50,retailValue:100};
+const fundPayload = balance => ({sealedBalance:balance, singlesBalance:'0',totalBusinessFunds:balance});
+const ledger = {rows:[{id:'FUND-1',date:'2026-11-01',type:'Other Cash Movement',sourceType:'FUNDS',sourceId:1,description:'Fixture ledger entry',detail:'Fixture details',createdAt:'2026-11-01',category:'Other',amount:'1.00'}],summary:{revenue:'0',cogs:'0',grossProfit:'0',expenses:'0',netOperatingProfit:'0',inventoryPurchases:'0',inventoryCashPaid:'0',netCashMovement:'1'}};
 window.failReference = false;
 const emptyPerformance = revenue => ({totals:{revenue,cogs:0,grossProfit:0,grossMargin:0,unitsSold:0,saleCount:0},products:[],trends:[],shows:[],visits:[],pack:{summary:{},products:[]}});
 window.fetch = async (url, init = {}) => {
-  const record = {url:String(url), signal:init.signal, method:init.method || 'GET'};
+  const record = {url:String(url), signal:init.signal, method:init.method || 'GET', body:init.body};
   window.requests.push(record);
   if (String(url).startsWith('/api/reports/performance')) {
     if (window.holdPerformance) return new Promise(resolve => window.pending.push(revenue => resolve(Response.json(emptyPerformance(revenue)))));
@@ -32,25 +39,40 @@ window.fetch = async (url, init = {}) => {
   }
   if (url === '/api/auth/csrf') return Response.json({csrfToken:'x'.repeat(40)});
   if (url === '/api/site/content') return Response.json({categories:[],news:[],announcements:[]});
+  if (url === '/api/auth/session') return Response.json({authenticated:true});
   if (url === '/api/health') return Response.json({status:'ok'});
-  if (url === '/api/funds/summary') return Response.json({sealedBalance:'0', singlesBalance:'0',totalBusinessFunds:'0'});
-  if (window.failReference && url === '/api/inventory') return Response.json({error:'Reference fixture failure'}, {status:400});
+  if (url === '/api/funds/summary') {
+    if (window.holdFunds) return new Promise(resolve => fundsResponses.push(balance => resolve(Response.json(fundPayload(balance)))));
+    return Response.json(fundPayload('500'));
+  }
+  if (url === '/api/shows/active-visit') return Response.json({activeVisit:null});
+  if (url === '/api/shows/sale-options') return Response.json([{id:3,name:'Fixture Show',visits:[{id:4,status:'ACTIVE',visitDate:'2026-11-01',finalizedAt:null}]}]);
+  if (String(url).startsWith('/api/accounting/ledger')) {
+    return window.failLedger ? Response.json({error:'Fixture refresh failure'}, {status:503}) : Response.json(ledger);
+  }
+  if (url === '/api/products' && record.method === 'GET') return Response.json([{id:7,name:'Fixture Box',itemId:'BOX-7',type:'SEALED',unitType:'BOX',active:true,sellable:true,expectedSalePrice:20}]);
+  if (url === '/api/orders' && record.method === 'POST') return Response.json({id:8,orderNumber:'ORD-0008',orderDate:'2026-11-01',status:'DRAFT',shippingCost:0,tariffCost:0,otherCost:0,adjustment:0});
+  if (url === '/api/sales' && record.method === 'POST') return Response.json({id:9,saleNumber:'SALE-0009'});
+  if (url === '/api/inventory') return window.failReference ? Response.json({error:'Reference fixture failure'}, {status:400}) : Response.json([stockItem]);
   if (record.method !== 'GET') return Response.json({ok:true});
   return Response.json([]);
 };
 window.mount = kind => {
-  root.render(kind === 'reports' ? <Reports/> : kind === 'admin' ? <App/> : null);
+  root.render(kind === 'reports' ? <Reports/> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : null);
 };
 window.mountEditor = () => editor.render(<Editor kind="categories"/>);
 function CatalogState() { const catalog = usePublicCatalog(); return <span id="catalog-state">{catalog.loading ? 'loading' : 'ready'}</span>; }
 window.catalog = pathname => root.render(<PublicCatalogProvider pathname={pathname}><CatalogState/></PublicCatalogProvider>);
 window.change = (selector, value) => {
   const element = document.querySelector(selector);
-  const prototype = element.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const prototype = element.tagName === 'SELECT' ? HTMLSelectElement.prototype : element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
   element.dispatchEvent(new Event('input', {bubbles:true}));
   element.dispatchEvent(new Event('change', {bubbles:true}));
 };
+window.button = (label, scope = document) => [...scope.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label || b.querySelector('strong')?.textContent === label);
+window.click = (label, scope) => { const element = button(label, scope); if (!element) throw Error('Missing button: '+label); element.click(); };
+window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
 window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
@@ -145,6 +167,100 @@ try {
   await evaluate("window.dispatchEvent(new Event('business-data-changed'))");
   await waitFor(`requests.filter(r=>r.url==='/api/inventory').length === ${inventoryBefore + 1}`);
   console.log('PASS Admin: actual editorial save avoids inventory reload; business mutation event refreshes inventory');
+
+  await waitFor("document.body.innerText.includes('$500.00')");
+  await evaluate("requests=[]; document.querySelector('.command-actions button').click()");
+  await waitFor("document.querySelector('.orders-modal-header')?.textContent.includes('New Order')");
+  assert.equal(await evaluate("requests.length"), 0);
+  await evaluate("change('.orders-modal textarea','Preserved order draft'); changed('funds','accounting','position')");
+  await waitFor("requests.some(r=>r.url==='/api/funds/summary')");
+  assert.equal(await evaluate("document.querySelector('.orders-modal textarea').value"), "Preserved order draft");
+  assert.equal(await count("/api/inventory"), 0);
+  await evaluate("click('Cancel',document.querySelector('.orders-modal-header').parentElement); document.querySelector('.command-actions button').click()");
+  await waitFor("document.querySelector('.orders-modal-header')?.textContent.includes('New Order')");
+  await evaluate("document.querySelector('.orders-modal-header').parentElement.querySelector('form').requestSubmit()");
+  await waitFor("document.querySelector('.orders-modal-header')?.textContent.includes('ORD-0008') && document.body.innerText.includes('Add Product')");
+  assert.equal(await evaluate("requests.filter(r=>r.url==='/api/orders' && r.method==='GET').length"), 0);
+  assert.equal(await count("/api/products"), 1);
+  await evaluate("document.querySelector('.orders-modal-header button').click(); requests=[]; document.querySelectorAll('.command-actions button')[1].click()");
+  await waitFor("document.querySelector('.sales-modal form')?.textContent.includes('Fixture Box')");
+  assert.equal(await count("/api/sales"), 0);
+  assert.equal(await count("/api/inventory"), 0);
+  assert.equal(await count("/api/shows"), 0);
+  assert.equal(await count("/api/shows/sale-options"), 1);
+  assert.equal(await evaluate("document.querySelector('.sales-modal form').textContent.includes('Fixture Show')"), true);
+  await evaluate("click('Cancel',document.querySelector('.sales-modal'))");
+  await waitFor("!document.querySelector('.sales-modal')");
+  await evaluate("requests=[]; document.querySelectorAll('.command-actions button')[1].click()");
+  await waitFor("document.querySelector('.sales-modal input[type=number][max=\"5\"]')");
+  await evaluate("document.querySelector('.sales-modal form').requestSubmit(); document.querySelector('.sales-modal form').requestSubmit()");
+  await waitFor("!document.querySelector('.sales-modal') && requests.some(r=>r.url==='/api/inventory')");
+  assert.equal(await evaluate("requests.filter(r=>r.url==='/api/sales' && r.method==='POST').length"), 1);
+  assert.deepEqual(await evaluate("JSON.parse(requests.find(r=>r.url==='/api/sales').body).lines.map(l=>[l.productId,l.quantity,l.unitSalePrice])"), [[7, 1, 20]]);
+  assert.equal(await count("/api/inventory"), 1);
+  console.log('PASS Phase 1: quick actions exclude history, retain drafts, and reuse stock');
+
+  await evaluate("requests=[]; click('View Activity')");
+  await waitFor("requests.some(r=>r.url==='/api/funds/entries')");
+  assert.equal(await count("/api/funds/summary"), 0);
+  await evaluate("click('Close funds activity'); click('+ Add Funds')");
+  await waitFor("document.querySelector('#command-center-funds form input[type=number]')");
+  await evaluate("change('#command-center-funds form input[type=number]', '25')");
+  await evaluate("requests=[]; holdFunds=true; document.querySelector('form:has(input[type=number])').requestSubmit(); document.querySelector('form:has(input[type=number])').requestSubmit()");
+  await waitFor("fundsResponses.length===1");
+  assert.equal(await count("/api/funds/contributions"), 1);
+  assert.equal(await count("/api/funds/summary"), 1);
+  assert.equal(await count("/api/funds/entries"), 0);
+  assert.equal(await count("/api/inventory"), 0);
+  assert.equal(await evaluate("document.body.innerText.includes('$500.00')"), true);
+  await evaluate("changed('funds')");
+  await waitFor("fundsResponses.length===2");
+  await evaluate("fundsResponses[1]('525')");
+  await waitFor("document.body.innerText.includes('$525.00')");
+  await evaluate("fundsResponses[0]('111'); holdFunds=false");
+  await pause(50);
+  assert.equal(await evaluate("document.body.innerText.includes('$111.00')"), false);
+  console.log('PASS Phase 1: Funds saves once, refreshes once and discards superseded responses');
+
+  await evaluate("click('+ Add Funds')");
+  await waitFor("button('Adjustment')");
+  await evaluate("click('Adjustment')");
+  await waitFor("button('Save Adjustment')");
+  await evaluate("change('#command-center-funds form input[type=number]', '5'); change('#command-center-funds form textarea', 'Fixture adjustment'); requests=[]; document.querySelector('#command-center-funds form').requestSubmit()");
+  await waitFor("requests.some(r=>r.url==='/api/funds/summary')");
+  assert.equal(await count("/api/funds/adjustments"), 1);
+  assert.equal(await count("/api/funds/summary"), 1);
+  assert.equal(await count("/api/inventory"), 0);
+  await evaluate("click('View Activity')");
+  await waitFor("button('Close funds activity')");
+  await evaluate("requests=[]; changed('funds')");
+  await waitFor("requests.some(r=>r.url==='/api/funds/entries')");
+  assert.equal(await count("/api/funds/entries"), 1);
+  assert.equal(await count("/api/funds/summary"), 1);
+  await evaluate("click('Close funds activity')");
+
+  await evaluate("[...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Accounting')).click()");
+  await waitFor("document.body.innerText.includes('Fixture ledger entry')");
+  await evaluate("click('Add Expense')");
+  await waitFor("document.querySelector('.expense-dialog').open");
+  await evaluate("change('.expense-dialog input[maxlength]', 'Fixture expense'); change('.expense-dialog input[type=number]', '15'); requests=[]; failLedger=true; document.querySelector('.expense-dialog form').requestSubmit(); document.querySelector('.expense-dialog form').requestSubmit()");
+  await waitFor("document.body.innerText.includes('Expense saved. Unable to refresh accounting data.')");
+  assert.equal(await count("/api/accounting/expenses"), 1);
+  assert.equal(await count("/api/inventory"), 0);
+  assert.equal(await evaluate("document.body.innerText.includes('Fixture ledger entry')"), true);
+  await evaluate("failLedger=false; click('Retry',document.querySelector('.accounting-page'))");
+  await waitFor("!document.body.innerText.includes('Fixture refresh failure')");
+  assert.equal(await count("/api/accounting/expenses"), 1);
+  console.log('PASS Phase 1: expense success survives refresh failure; retry only reads');
+
+  await evaluate("mount('none'); history.replaceState({},'', '/admin'); holdFunds=true; fundsResponses=[]; mount('root')");
+  await waitFor("fundsResponses.length===1");
+  await evaluate("window.dispatchEvent(new Event('admin-auth-lost'))");
+  await waitFor("location.pathname==='/admin/login' && !document.querySelector('.app-shell')");
+  assert.equal(await evaluate("requests.filter(r=>r.url==='/api/funds/summary').at(-1).signal.aborted"), true);
+  await evaluate("fundsResponses[0]('999')");
+  assert.equal(await evaluate("document.body.innerText.includes('$999.00')"), false);
+  console.log('PASS Phase 1: late private responses do not restore Admin after auth loss');
   console.log(JSON.stringify({result:"PASS", fixtures:output, databaseAccess:false}));
 } finally {
   socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve));

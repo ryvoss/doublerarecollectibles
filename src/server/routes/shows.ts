@@ -84,6 +84,26 @@ router.get("/", async (_req, res) => {
 // GET ACTIVE SHOW VISIT
 // ---------------------------------------------------------
 
+// Sale entry only needs open visit labels and dates.
+router.get("/sale-options", async (_req, res) => {
+  try {
+    const openVisit = { finalizedAt: null, status: { not: "FINALIZED" } } as const;
+    const shows = await prisma.show.findMany({
+      where: { visits: { some: openVisit } },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, visits: {
+        where: openVisit,
+        orderBy: { visitDate: "desc" },
+        select: { id: true, visitDate: true, finalizedAt: true, status: true },
+      } },
+    });
+    res.json(shows);
+  } catch (error) {
+    logServerError("Error retrieving open Show options:", error);
+    res.status(500).json({ error: "Show options could not be loaded." });
+  }
+});
+
 router.get("/active-visit", async (_req, res) => {
   try {
     const activeVisit =

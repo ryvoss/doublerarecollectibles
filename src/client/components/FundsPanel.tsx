@@ -1,7 +1,9 @@
+import { affectsBusinessResource, notifyBusinessChange, useLatestRead } from "../businessRefresh";
 import { adminFetch } from "../adminFetch";
 import { inputStyle, secondaryButtonStyle } from "./uiStyles";
 import {
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -295,13 +297,20 @@ function FundsPanel({
   // LOAD CURRENT BALANCES
   // -------------------------------------------------------
 
+  const summaryRead = useLatestRead();
+  const entriesRead = useLatestRead();
+
   async function loadSummary() {
+    summaryRead.current?.abort();
+    const request = new AbortController();
+    summaryRead.current = request;
     try {
+      setLoading(true);
       setError(null);
 
       const response =
         await adminFetch(
-          "/api/funds/summary"
+          "/api/funds/summary", { signal: request.signal }
         );
 
       if (!response.ok) {
@@ -313,8 +322,9 @@ function FundsPanel({
       const data =
         await response.json();
 
-      setSummary(data);
+      if (!request.signal.aborted) setSummary(data);
     } catch (error) {
+      if (request.signal.aborted) return;
       console.error(
         "Funds summary loading error:",
         error
@@ -326,7 +336,7 @@ function FundsPanel({
           : "Funds could not be loaded."
       );
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
@@ -335,13 +345,16 @@ function FundsPanel({
   // -------------------------------------------------------
 
   async function loadEntries() {
+    entriesRead.current?.abort();
+    const request = new AbortController();
+    entriesRead.current = request;
     try {
       setEntriesLoading(true);
       setEntriesError(null);
 
       const response =
         await adminFetch(
-          "/api/funds/entries"
+          "/api/funds/entries", { signal: request.signal }
         );
 
       if (!response.ok) {
@@ -353,8 +366,9 @@ function FundsPanel({
       const data =
         await response.json();
 
-      setEntries(data);
+      if (!request.signal.aborted) setEntries(data);
     } catch (error) {
+      if (request.signal.aborted) return;
       console.error(
         "Fund activity loading error:",
         error
@@ -366,68 +380,37 @@ function FundsPanel({
           : "Fund activity could not be loaded."
       );
     } finally {
-      setEntriesLoading(false);
+      if (!request.signal.aborted) setEntriesLoading(false);
     }
   }
+
+  useEffect(() => { void loadSummary(); }, []);
 
   useEffect(() => {
-    // Load the balances when the dashboard first opens.
-    void loadSummary();
-
-    // Other parts of the app dispatch this event after business data
-    // changes, such as recording a sale or finalizing a Show Visit.
-    // Listening here keeps the funds cards and open activity modal
-    // current without requiring a manual browser refresh.
-    function refreshFundsFromBusinessChange() {
+    function refresh(event: Event) {
+      if (!affectsBusinessResource(event, "funds")) return;
       void loadSummary();
-
-      if (showActivity) {
-        void loadEntries();
-      }
+      if (showActivity) void loadEntries();
     }
-
-    window.addEventListener(
-      "business-data-changed",
-      refreshFundsFromBusinessChange
-    );
-
-    return () => {
-      window.removeEventListener(
-        "business-data-changed",
-        refreshFundsFromBusinessChange
-      );
-    };
+    window.addEventListener("business-data-changed", refresh);
+    return () => window.removeEventListener("business-data-changed", refresh);
   }, [showActivity]);
 
-  // -------------------------------------------------------
-  // OPEN ACTIVITY MODAL
-  // -------------------------------------------------------
-
-  async function openActivity() {
+  function openActivity() {
     setShowActivity(true);
-
-    await loadEntries();
+    void loadEntries();
   }
 
-  // -------------------------------------------------------
-  // REFRESH AFTER A MANUAL ENTRY
-  // -------------------------------------------------------
-
-  async function handleFundsChanged() {
-    await loadSummary();
-
-    // If activity has already been opened,
-    // keep its data current too.
-    if (showActivity) {
-      await loadEntries();
-    }
+  function closeActivity() {
+    entriesRead.current?.abort();
+    setShowActivity(false);
   }
 
   // -------------------------------------------------------
   // LOADING STATE
   // -------------------------------------------------------
 
-  if (loading) {
+  if (loading && !summary) {
     return (
       <section className="panel funds-panel">
         <div
@@ -459,7 +442,7 @@ function FundsPanel({
   // ERROR STATE
   // -------------------------------------------------------
 
-  if (error) {
+  if (error && !summary) {
     return (
       <section className="panel funds-panel">
         <div
@@ -535,6 +518,8 @@ function FundsPanel({
 
   return (
     <>
+      {loading && <p role="status">Refreshing funds...</p>}
+      {error && <p role="alert">{error} <button type="button" className="secondary-button" onClick={loadSummary}>Retry</button></p>}
       <section className="panel funds-panel">
         <div className="panel-header funds-panel-header">
           <div>
@@ -659,11 +644,10 @@ function FundsPanel({
           entries={entries}
           loading={entriesLoading}
           error={entriesError}
-          onClose={() =>
-            setShowActivity(false)
-          }
+          onClose={closeActivity}
+          onRetry={loadEntries}
           onAddFunds={() => {
-            setShowActivity(false);
+            closeActivity();
             setShowAddFunds(true);
           }}
         />
@@ -672,9 +656,6 @@ function FundsPanel({
       {showAddFunds && (
         <AddFundsModal
           onClose={closeAddFunds}
-          onSaved={
-            handleFundsChanged
-          }
         />
       )}
     </>
@@ -752,12 +733,14 @@ function FundsActivityModal({
   loading,
   error,
   onClose,
+  onRetry,
   onAddFunds,
 }: {
   summary: FundsSummary | null;
   entries: FundEntry[];
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
   onClose: () => void;
   onAddFunds: () => void;
 }) {
@@ -896,7 +879,7 @@ function FundsActivityModal({
             <div
               className="funds-empty"
             >
-              Loading activity...
+              {entries.length ? "Refreshing activity..." : "Loading activity..."}
             </div>
           )}
 
@@ -907,7 +890,7 @@ function FundsActivityModal({
                 color: "#e47b7b",
               }}
             >
-              {error}
+              {error} <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>
             </div>
           )}
 
@@ -922,9 +905,7 @@ function FundsActivityModal({
               </div>
             )}
 
-          {!loading &&
-            !error &&
-            entries.length > 0 && (
+          {entries.length > 0 && (
               <div
                 style={{
                   border:
@@ -1182,10 +1163,8 @@ function ModalBalance({
 
 function AddFundsModal({
   onClose,
-  onSaved,
 }: {
   onClose: () => void;
-  onSaved: () => Promise<void>;
 }) {
   const [
     form,
@@ -1226,10 +1205,13 @@ function AddFundsModal({
     }));
   }
 
+  const submissionPending = useRef(false);
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
+    if (submissionPending.current) return;
 
     if (
       form.mode ===
@@ -1384,6 +1366,7 @@ function AddFundsModal({
     }
 
     try {
+      submissionPending.current = true;
       setSaving(true);
       setError(null);
 
@@ -1451,13 +1434,7 @@ function AddFundsModal({
         );
       }
 
-      await onSaved();
-
-      window.dispatchEvent(
-        new Event(
-          "business-data-changed"
-        )
-      );
+      notifyBusinessChange("funds", "accounting", "position");
 
       onClose();
     } catch (error) {
@@ -1472,6 +1449,7 @@ function AddFundsModal({
           : "Funds could not be updated."
       );
     } finally {
+      submissionPending.current = false;
       setSaving(false);
     }
   }

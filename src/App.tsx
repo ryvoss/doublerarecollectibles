@@ -1,3 +1,4 @@
+import { affectsBusinessResource, useLatestRead } from "./client/businessRefresh";
 import AccountingPage from "./client/pages/AccountingPage";
 import { adminFetch } from "./client/adminFetch";
 import {
@@ -5,6 +6,7 @@ import {
   useState,
 } from "react";
 import ProductModal from "./client/components/ProductModal";
+import type { CatalogProduct } from "./client/components/ProductModal";
 
 import type { ReactNode } from "react";
 
@@ -33,31 +35,7 @@ type Page =
   | "reports"
   | "publicSite";
 
-type ProductUnitType = "CASE" | "BOX" | "ITEM";
-
-type Product = {
-  id: number;
-  itemId: string;
-  name: string;
-  displayName: string | null;
-  shortDescription: string | null;
-  imageUrl: string | null;
-  type: "SEALED" | "SINGLE";
-  unitType: ProductUnitType;
-  parentProductId: number | null;
-  quantityPerParent: number | null;
-  sellable: boolean;
-  active: boolean;
-  expectedSalePrice: string | number | null;
-  publicVisible: boolean;
-  publicPrice: string | number | null;
-  featured: boolean;
-  packsPerBox: number | null;
-  packDisplayName: string | null;
-  defaultPackPrice: string | number | null;
-  createdAt: string;
-  updatedAt: string;
-};
+type Product = CatalogProduct;
 
 type InventoryItem = {
   productId: number;
@@ -155,7 +133,7 @@ function App() {
     useState<ApiStatus>("loading");
 
   const [inventory, setInventory] =
-    useState<InventoryItem[]>([]);
+    useState<InventoryItem[] | null>(null);
 
 
 
@@ -196,114 +174,46 @@ function App() {
       (item) => item.id === activePage
     ) ?? navigation[0];
 
-  // Load the data needed by the main dashboard.
+  const [inventoryRetry, setInventoryRetry] = useState(0);
+  const retryInventory = () => setInventoryRetry(value => value + 1);
+
   useEffect(() => {
-    let cancelled = false;
-
-    async function loadDashboard() {
+    if (activePage !== "dashboard") return;
+    const subscription = new AbortController();
+    let current: AbortController | undefined;
+    async function loadInventory() {
+      current?.abort();
+      const request = new AbortController();
+      current = request;
+      setDashboardLoading(true);
+      setDashboardError(null);
       try {
-        setDashboardLoading(true);
-        setDashboardError(null);
-
-        const [healthResponse, inventoryResponse] =
-          await Promise.all([
-            adminFetch("/api/health"),
-            adminFetch("/api/inventory"),
-          ]);
-
-        if (!healthResponse.ok) {
-          throw new Error(
-            "The API health check failed."
-          );
+        const response = await adminFetch("/api/inventory", { signal: request.signal });
+        if (!response.ok) throw new Error("Inventory data could not be refreshed.");
+        const data = await response.json() as InventoryItem[];
+        if (!request.signal.aborted) {
+          setInventory(data);
+          setApiStatus("online");
         }
-
-        if (!inventoryResponse.ok) {
-          throw new Error(
-            "Inventory data could not be loaded."
-          );
-        }
-
-        if (cancelled) {
-          return;
-        }
-
-        setApiStatus("online");
-
-        setInventory(
-          await inventoryResponse.json()
-        );
       } catch (error) {
-        console.error(
-          "Dashboard loading error:",
-          error
-        );
-
-        if (cancelled) {
-          return;
+        if (!request.signal.aborted) {
+          setDashboardError(error instanceof Error ? error.message : "Inventory unavailable.");
+          setApiStatus("offline");
         }
-
-        setApiStatus("offline");
-
-        setDashboardError(
-          error instanceof Error
-            ? error.message
-            : "Dashboard data could not be loaded."
-        );
       } finally {
-        if (!cancelled) {
-          setDashboardLoading(false);
-        }
+        if (!request.signal.aborted) setDashboardLoading(false);
       }
     }
-
-    // Shared business workflows dispatch this event after data changes.
-    // Refresh only the inventory snapshot here so the Command Center stays
-    // visible instead of flashing back to its full loading screen.
-    async function refreshInventorySnapshot() {
-      try {
-        const inventoryResponse =
-          await adminFetch("/api/inventory");
-
-        if (!inventoryResponse.ok) {
-          throw new Error(
-            "Inventory data could not be refreshed."
-          );
-        }
-
-        const inventoryData =
-          await inventoryResponse.json();
-
-        if (!cancelled) {
-          setInventory(inventoryData);
-        }
-      } catch (error) {
-        console.error(
-          "Command Center inventory refresh error:",
-          error
-        );
-      }
-    }
-
-    function handleBusinessDataChanged() {
-      void refreshInventorySnapshot();
-    }
-
-    void loadDashboard();
-
-    window.addEventListener(
-      "business-data-changed",
-      handleBusinessDataChanged
-    );
-
-    return () => {
-      cancelled = true;
-
-      window.removeEventListener(
-        "business-data-changed",
-        handleBusinessDataChanged
-      );
+    void loadInventory();
+    const refresh = (event: Event) => {
+      if (affectsBusinessResource(event, "inventory")) void loadInventory();
     };
-  }, []);
+    window.addEventListener("business-data-changed", refresh, { signal: subscription.signal });
+    return () => {
+      subscription.abort();
+      current?.abort();
+    };
+  }, [activePage, inventoryRetry]);
 
   return (
     <div className="app-shell">
@@ -425,6 +335,7 @@ function App() {
               inventory={inventory}
               loading={dashboardLoading}
               error={dashboardError}
+              onRetry={retryInventory}
               onNewOrder={() =>
                 setCommandAction("NEW_ORDER")
               }
@@ -462,7 +373,7 @@ function App() {
             )}
         </section>
 
-        {commandAction === "NEW_ORDER" && (
+        {activePage === "dashboard" && commandAction === "NEW_ORDER" && (
           <OrdersPage
             initialOpenNewOrder
             quickActionOnly
@@ -472,10 +383,13 @@ function App() {
           />
         )}
 
-        {commandAction === "RECORD_SALE" && (
+        {activePage === "dashboard" && commandAction === "RECORD_SALE" && (
           <SalesPage
             initialOpenRecordSale
             quickActionOnly
+            initialStock={inventory}
+            initialStockError={dashboardError}
+            retryInitialStock={retryInventory}
             onQuickActionClose={() =>
               setCommandAction(null)
             }
@@ -491,18 +405,21 @@ function App() {
 // ---------------------------------------------------------
 
 function Dashboard({
-  inventory,
+  inventory: loadedInventory,
   loading,
   error,
+  onRetry,
   onNewOrder,
   onRecordSale,
 }: {
-  inventory: InventoryItem[];
+  inventory: InventoryItem[] | null;
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
   onNewOrder: () => void;
   onRecordSale: () => void;
 }) {
+  const inventory = loadedInventory ?? [];
   const totalInventoryValue = inventory.reduce(
     (total, item) => total + Number(item.inventoryValue),
     0
@@ -521,26 +438,6 @@ function Dashboard({
   const productsInInventory = inventory.filter(
     (item) => item.unitsOnHand > 0
   ).length;
-
-  if (loading) {
-    return (
-      <LoadingPage
-        icon="DR"
-        title="Loading Command Center"
-        message="Retrieving current business data..."
-      />
-    );
-  }
-
-  if (error) {
-    return (
-      <LoadingPage
-        icon="!"
-        title="Command Center Unavailable"
-        message={error}
-      />
-    );
-  }
 
   return (
     <div className="command-center">
@@ -612,7 +509,9 @@ function Dashboard({
               </div>
             </div>
 
-            <div className="command-inventory-body">
+            {loading && <p role="status">{loadedInventory ? "Refreshing inventory..." : "Loading inventory..."}</p>}
+            {error && <p role="alert">{error} <button type="button" className="secondary-button" onClick={onRetry}>Retry</button></p>}
+            {loadedInventory && <div className="command-inventory-body">
               <DashboardRow
                 label="Inventory Cost Value"
                 value={money(totalInventoryValue)}
@@ -634,7 +533,7 @@ function Dashboard({
                 value={String(productsInInventory)}
                 last
               />
-            </div>
+            </div>}
           </div>
         </div>
       </section>
@@ -688,13 +587,25 @@ function ProductsPage() {
   const [filter, setFilter] =
     useState<ProductFilter>("active");
 
+  const catalogRead = useLatestRead();
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [updatingProduct, setUpdatingProduct] = useState<number | null>(null);
+
+  function applyProduct(product: Product) {
+    setProducts(current => [product, ...current.filter(item => item.id !== product.id)]
+      .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)));
+  }
+
   async function loadProducts() {
+    catalogRead.current?.abort();
+    const request = new AbortController();
+    catalogRead.current = request;
     try {
       setLoading(true);
       setError(null);
 
       const response = await adminFetch(
-        "/api/products"
+        "/api/products", { signal: request.signal }
       );
 
       if (!response.ok) {
@@ -703,10 +614,13 @@ function ProductsPage() {
         );
       }
 
-      setProducts(
-        await response.json()
-      );
+      const data = await response.json() as Product[];
+      if (!request.signal.aborted) {
+        setProducts(data);
+        setCatalogReady(true);
+      }
     } catch (error) {
+      if (request.signal.aborted) return;
       console.error(
         "Product loading error:",
         error
@@ -718,7 +632,7 @@ function ProductsPage() {
           : "Products could not be loaded."
       );
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
@@ -752,6 +666,8 @@ function ProductsPage() {
   async function setProductActiveState(
     product: Product
   ) {
+    if (updatingProduct !== null) return;
+    setUpdatingProduct(product.id);
     try {
       setActionError(null);
       setOpenMenuId(null);
@@ -779,7 +695,7 @@ function ProductsPage() {
         );
       }
 
-      await loadProducts();
+      applyProduct(await response.json() as Product);
     } catch (error) {
       console.error(
         "Product status update error:",
@@ -791,31 +707,15 @@ function ProductsPage() {
           ? error.message
           : "Product status could not be updated."
       );
+    } finally {
+      setUpdatingProduct(null);
     }
-  }
-
-  if (loading) {
-    return (
-      <LoadingPage
-        icon="◇"
-        title="Loading Products"
-        message="Retrieving the product catalog..."
-      />
-    );
-  }
-
-  if (error) {
-    return (
-      <LoadingPage
-        icon="!"
-        title="Products Unavailable"
-        message={error}
-      />
-    );
   }
 
   return (
     <div className="products-page">
+      {loading && <p role="status">{catalogReady ? "Refreshing products..." : "Loading product catalog..."}</p>}
+      {error && <p role="alert">{error} <button type="button" className="secondary-button" onClick={loadProducts}>Retry</button></p>}
       <div
         className="page-heading"
         style={{
@@ -838,6 +738,7 @@ function ProductsPage() {
         <button
           type="button"
           className="primary-button"
+          disabled={!catalogReady}
           onClick={() => {
             setActionError(null);
             setShowAddProduct(true);
@@ -1170,6 +1071,7 @@ function ProductsPage() {
                       <ProductCell>
                         <ProductActionsMenu
                           product={product}
+                          pending={updatingProduct === product.id}
                           open={
                             openMenuId ===
                             product.id
@@ -1212,9 +1114,10 @@ function ProductsPage() {
           onClose={() =>
             setShowAddProduct(false)
           }
-          onSaved={async () => {
+          onSaved={saved => {
             setShowAddProduct(false);
-            await loadProducts();
+            applyProduct(saved);
+            if (saved.unitType === "CASE") void loadProducts();
           }}
         />
       )}
@@ -1227,9 +1130,10 @@ function ProductsPage() {
           onClose={() =>
             setEditingProduct(null)
           }
-          onSaved={async () => {
+          onSaved={saved => {
             setEditingProduct(null);
-            await loadProducts();
+            applyProduct(saved);
+            if (saved.unitType === "CASE" || editingProduct.unitType === "CASE") void loadProducts();
           }}
           onImageChanged={(productId, imageUrl) => {
             setProducts((current) => current.map((product) =>
@@ -1251,12 +1155,14 @@ function ProductsPage() {
 
 function ProductActionsMenu({
   product,
+  pending,
   open,
   onToggle,
   onEdit,
   onToggleActive,
 }: {
   product: Product;
+  pending: boolean;
   open: boolean;
   onToggle: () => void;
   onEdit: () => void;
@@ -1273,6 +1179,7 @@ function ProductActionsMenu({
         type="button"
         aria-label={`Actions for ${product.name}`}
         aria-expanded={open}
+        disabled={pending}
         onClick={onToggle}
         style={{
           width: "32px",
@@ -1292,6 +1199,7 @@ function ProductActionsMenu({
         ⋯
       </button>
 
+      {pending && <span role="status">Saving...</span>}
       {open && (
         <div
           style={{
@@ -1492,28 +1400,6 @@ function MetricCard({
         {detail}
       </span>
     </article>
-  );
-}
-
-function LoadingPage({
-  icon,
-  title,
-  message,
-}: {
-  icon: string;
-  title: string;
-  message: string;
-}) {
-  return (
-    <div className="page-placeholder">
-      <div className="placeholder-icon">
-        {icon}
-      </div>
-
-      <h2>{title}</h2>
-
-      <p>{message}</p>
-    </div>
   );
 }
 

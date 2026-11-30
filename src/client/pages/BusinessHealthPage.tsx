@@ -1,3 +1,4 @@
+import { affectsBusinessResource } from "../businessRefresh";
 import { useEffect, useMemo, useState } from "react";
 import { fetchReportData } from "../reportApi";
 
@@ -30,7 +31,7 @@ export default function BusinessHealthPage() {
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
 
-  useEffect(() => { const listener = () => setRefresh(value => value + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
+  useEffect(() => { const listener = (event: Event) => affectsBusinessResource(event, "position") && setRefresh(value => value + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
   useEffect(() => {
     let cancelled = false;
     async function load() {

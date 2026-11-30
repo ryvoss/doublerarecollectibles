@@ -1,8 +1,10 @@
+import { notifyBusinessChange } from "../businessRefresh";
 import { adminFetch } from "../adminFetch";
 import { controlStyle } from "../components/uiStyles";
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -112,6 +114,9 @@ type SalesPageProps = {
   // When true, render only the sale-entry workflow instead of
   // the full Sales dashboard.
   quickActionOnly?: boolean;
+  initialStock?: Stock[] | null;
+  initialStockError?: string | null;
+  retryInitialStock?: () => void;
 
   // Optional callback used when another screen, such as the
   // Active Show workflow, wants to know a sale was completed.
@@ -172,6 +177,9 @@ export default function SalesPage({
   initialShowVisitId = null,
   initialOpenRecordSale = false,
   quickActionOnly = false,
+  initialStock,
+  initialStockError,
+  retryInitialStock,
   onSaleRecorded,
   onCancelShowSale,
   onQuickActionClose,
@@ -244,87 +252,73 @@ export default function SalesPage({
   // LOAD SALES DATA
   // -------------------------------------------------------
 
+  const [historyReady, setHistoryReady] = useState(false);
+  const [optionsReady, setOptionsReady] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [optionRetry, setOptionRetry] = useState(0);
+
   useEffect(() => {
-    const controller =
-      new AbortController();
-
-    async function load() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        const responses =
-          await Promise.all(
-            [
-              "sales",
-              "products",
-              "inventory",
-              "shows",
-            ].map((path) =>
-              adminFetch(`/api/${path}`, {
-                signal:
-                  controller.signal,
-              })
-            )
-          );
-
-        if (
-          responses.some(
-            (response) =>
-              !response.ok
-          )
-        ) {
-          throw new Error(
-            "Sales data could not be loaded. Check the API and refresh."
-          );
-        }
-
-        const [
-          saleData,
-          productData,
-          stockData,
-          showData,
-        ] = await Promise.all(
-          responses.map(
-            (response) =>
-              response.json()
-          )
-        );
-
-        if (
-          controller.signal.aborted
-        ) {
-          return;
-        }
-
-        setSales(saleData);
-        setProducts(productData);
-        setStock(stockData);
-        setShows(showData);
-      } catch (error) {
-        if (
-          !controller.signal.aborted
-        ) {
-          setError(
-            error instanceof Error
-              ? error.message
-              : "Sales data could not be loaded."
-          );
-        }
-      } finally {
-        if (
-          !controller.signal.aborted
-        ) {
-          setLoading(false);
-        }
+    if (compactSaleWorkflow) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    void adminFetch("/api/sales", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("Sales could not be refreshed.");
+      const data = await response.json() as Sale[];
+      if (!controller.signal.aborted) {
+        setSales(data);
+        setHistoryReady(true);
       }
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [compactSaleWorkflow, refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setOptionsError(null);
+    async function get<T>(path: string): Promise<T> {
+      const response = await adminFetch(path, { signal: controller.signal });
+      if (!response.ok) throw new Error("Sale options could not be loaded.");
+      return response.json();
     }
+    void Promise.all([
+      get<Product[]>("/api/products"),
+      get<Show[]>(compactSaleWorkflow && !embeddedShowSale ? "/api/shows/sale-options" : "/api/shows"),
+    ]).then(([products, shows]) => {
+      if (!controller.signal.aborted) {
+        setProducts(products);
+        setShows(shows);
+        setOptionsReady(true);
+      }
+    }).catch(cause => {
+      if (!controller.signal.aborted) setOptionsError(cause.message);
+    });
+    return () => controller.abort();
+  }, [compactSaleWorkflow, embeddedShowSale, optionRetry]);
 
-    void load();
-
-    return () =>
-      controller.abort();
-  }, [refresh]);
+  const [stockReady, setStockReady] = useState(false);
+  const [stockError, setStockError] = useState<string | null>(null);
+  const stockRevision = compactSaleWorkflow ? 0 : refresh;
+  useEffect(() => {
+    if (initialStock !== undefined) return;
+    const controller = new AbortController();
+    setStockError(null);
+    void adminFetch("/api/inventory", { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error("Sale stock could not be refreshed.");
+      const data = await response.json() as Stock[];
+      if (!controller.signal.aborted) {
+        setStock(data);
+        setStockReady(true);
+      }
+    }).catch(cause => {
+      if (!controller.signal.aborted) setStockError(cause.message);
+    });
+    return () => controller.abort();
+  }, [initialStock, stockRevision, optionRetry]);
 
   // -------------------------------------------------------
   // PAGE TOTALS / FILTERING
@@ -399,17 +393,10 @@ export default function SalesPage({
 
     setExpandedId(sale.id);
 
-    // Reload Sales, Inventory stock, Shows, and profitability.
-    setRefresh(
-      (value) => value + 1
-    );
-
-    // Let other business panels refresh immediately after a sale.
-    window.dispatchEvent(
-      new CustomEvent(
-        "business-data-changed"
-      )
-    );
+    if (!compactSaleWorkflow) {
+      setRefresh(value => value + 1);
+    }
+    notifyBusinessChange("inventory", "funds", "accounting", "position", "shows", "recommendations");
 
     // The Active Show workflow can use this to refresh its
     // own performance immediately after the sale is recorded.
@@ -466,8 +453,6 @@ export default function SalesPage({
               type="button"
               className="primary-button"
               disabled={
-                loading ||
-                !!error ||
                 adding
               }
               onClick={() => {
@@ -493,13 +478,9 @@ export default function SalesPage({
         </p>
       )}
 
-      {loading ? (
-        <p role="status">
-          Loading sales...
-        </p>
-      ) : (
-        !error && (
-          <>
+      {!compactSaleWorkflow && loading && <p role="status">{historyReady ? "Refreshing sales..." : "Loading sales..."}</p>}
+      {error && <button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>Retry sales</button>}
+      <>
             {!compactSaleWorkflow && (
               <div className="metric-grid sales-metrics">
                 <Metric
@@ -558,9 +539,13 @@ export default function SalesPage({
                   <div
                     className="modal-surface sales-modal"
                   >
-                    <NewSaleForm
+                    {(optionsError || stockError || initialStockError) && <p role="alert">{optionsError || stockError || initialStockError} <button type="button" className="secondary-button" onClick={() => {
+                      if (initialStockError) retryInitialStock?.();
+                      if (optionsError || stockError) setOptionRetry(value => value + 1);
+                    }}>Retry</button></p>}
+                    {optionsReady && (initialStock !== undefined ? initialStock !== null : stockReady) ? <NewSaleForm
                       products={products}
-                      stock={stock}
+                      stock={initialStock ?? stock}
                       shows={shows}
                       lockedShowVisitId={
                         initialShowVisitId
@@ -572,11 +557,14 @@ export default function SalesPage({
                         handleSaleSaved
                       }
                       modalMode
-                    />
+                    /> : <>
+                      {!(optionsError || stockError || initialStockError) && <p role="status">Loading sale options and stock...</p>}
+                      <button type="button" className="secondary-button" onClick={handleCancelSale}>Cancel</button>
+                    </>}
                   </div>
                 </div>
               ) : (
-                <NewSaleForm
+                optionsReady && stockReady ? <NewSaleForm
                   products={products}
                   stock={stock}
                   shows={shows}
@@ -589,7 +577,7 @@ export default function SalesPage({
                   onSaved={
                     handleSaleSaved
                   }
-                />
+                /> : <p role="status">{optionsError || stockError || "Loading sale options and stock..."}</p>
               ))}
 
             {!compactSaleWorkflow && (
@@ -934,9 +922,7 @@ export default function SalesPage({
                 />
               </>
             )}
-          </>
-        )
-      )}
+      </>
     </div>
   );
 }
@@ -964,22 +950,11 @@ function NewSaleForm({
   onSaved: (sale: Sale) => void;
   modalMode?: boolean;
 }) {
-  const available =
-    products.filter(
-      (product) =>
-        product.type ===
-          "SEALED" &&
-        product.unitType !==
-          "CASE" &&
-        product.active &&
-        product.sellable &&
-        (stock.find(
-          (item) =>
-            item.productId ===
-            product.id
-        )?.unitsOnHand ??
-          0) > 0
-    );
+  const stockByProduct = useMemo(() => new Map(stock.map(item => [item.productId, item.unitsOnHand])), [stock]);
+  const available = useMemo(() => products.filter(product =>
+    product.type === "SEALED" && product.unitType !== "CASE" && product.active && product.sellable
+    && (stockByProduct.get(product.id) ?? 0) > 0
+  ), [products, stockByProduct]);
 
   const [saleDate, setSaleDate] =
     useState(() => {
@@ -1176,11 +1151,7 @@ function NewSaleForm({
         ) ||
         quantity <= 0 ||
         quantity >
-          (stock.find(
-            (item) =>
-              item.productId ===
-              id
-          )?.unitsOnHand ??
+          (stockByProduct.get(id) ??
             0) ||
         line.unitSalePrice.trim() ===
           "" ||

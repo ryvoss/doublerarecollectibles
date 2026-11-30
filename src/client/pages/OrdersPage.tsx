@@ -1,4 +1,5 @@
-import { SupplierCreditsPanel, OrderSupplier, CreditFunding, AmendOrderModal, OrderAmendmentHistory } from "../components/OrderPurchasing";
+import { notifyBusinessChange, useLatestRead } from "../businessRefresh";
+import { SupplierCreditsPanel, useSupplierCredits, OrderSupplier, CreditFunding, AmendOrderModal, OrderAmendmentHistory } from "../components/OrderPurchasing";
 import type { CreditApplication, Amendment } from "../components/OrderPurchasing";
 import { adminFetch } from "../adminFetch";
 import { inputStyle, secondaryButtonStyle } from "../components/uiStyles";
@@ -8,6 +9,7 @@ import { analyzeLandedCosts } from "../../shared/landedCostAnalysis";
 import {
   Fragment,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -229,7 +231,7 @@ export default function OrdersPage({
     useState<Product[]>([]);
 
   const [loading, setLoading] =
-    useState(true);
+    useState(!quickActionOnly);
 
   const [error, setError] =
     useState<string | null>(null);
@@ -247,67 +249,79 @@ export default function OrdersPage({
     setSelectedOrderId,
   ] = useState<number | null>(initialSelectedOrderId);
 
-  async function loadPageData() {
+  const orderRead = useLatestRead();
+  const [catalogReady, setCatalogReady] = useState(false);
+  const [orderReady, setOrderReady] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const catalogRead = useLatestRead();
+
+  const failedOrderId = useRef<number | undefined>(undefined);
+
+  async function loadOrders(id?: number) {
+    orderRead.current?.abort();
+    const request = new AbortController();
+    orderRead.current = request;
+    failedOrderId.current = id;
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
-      setError(null);
-
-      const [
-        ordersResponse,
-        productsResponse,
-      ] = await Promise.all([
-        adminFetch("/api/orders"),
-        adminFetch("/api/products"),
-      ]);
-
-      if (!ordersResponse.ok) {
-        throw new Error(
-          "Orders could not be loaded."
-        );
+      const response = await adminFetch(id === undefined ? "/api/orders" : `/api/orders/${id}`, { signal: request.signal });
+      if (!response.ok) throw new Error("Orders could not be refreshed.");
+      if (id === undefined) {
+        const data = await response.json() as Order[];
+        if (!request.signal.aborted) setOrders(data);
+      } else {
+        const data = await response.json() as Order;
+        if (!request.signal.aborted) setOrders(current => upsertOrder(current, data));
       }
-
-      if (!productsResponse.ok) {
-        throw new Error(
-          "Products could not be loaded."
-        );
-      }
-
-      const ordersData =
-        await ordersResponse.json();
-
-      const productsData =
-        await productsResponse.json();
-
-      setOrders(ordersData);
-      setProducts(productsData);
-    } catch (error) {
-      console.error(
-        "Orders page loading error:",
-        error
-      );
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Orders could not be loaded."
-      );
+      if (!request.signal.aborted) setOrderReady(true);
+    } catch (cause) {
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Orders could not be refreshed.");
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }
+
+  async function loadCatalog() {
+    catalogRead.current?.abort();
+    const request = new AbortController();
+    catalogRead.current = request;
+    setCatalogError(null);
+    try {
+      const response = await adminFetch("/api/products", { signal: request.signal });
+      if (!response.ok) throw new Error("Product options could not be loaded.");
+      const data = await response.json() as Product[];
+      if (!request.signal.aborted) {
+        setProducts(data);
+        setCatalogReady(true);
+      }
+    } catch (cause) {
+      if (!request.signal.aborted) setCatalogError(cause instanceof Error ? cause.message : "Product options could not be loaded.");
     }
   }
 
   useEffect(() => {
-    loadPageData();
-  }, []);
-
-  // This makes the component reusable from the Command Center.
-  // If the parent asks to open the workflow, reuse the exact same
-  // New Order modal that the Orders page already uses.
-  useEffect(() => {
-    if (initialOpenNewOrder) {
-      setShowNewOrderModal(true);
+    if (!quickActionOnly) {
+      void loadOrders();
+      void loadCatalog();
     }
-  }, [initialOpenNewOrder]);
+  }, [quickActionOnly]);
+
+  function showCreatedOrder(order: Order) {
+    setOrders(current => upsertOrder(current, {
+      ...order,
+      lines: [],
+      amendments: [],
+      corrections: [],
+      creditApplications: [],
+      fundEntry: null,
+      receivingStatus: "DRAFT",
+      receivingTotals: { purchased: 0, received: 0, inbound: 0 },
+    }));
+    setSelectedOrderId(order.id);
+    setShowNewOrderModal(false);
+    if (quickActionOnly) void loadCatalog();
+  }
 
   const filteredOrders =
     orders.filter((order) => {
@@ -349,140 +363,31 @@ export default function OrdersPage({
         order.id === selectedOrderId
     ) ?? null;
 
-  if (loading) {
-    if (quickActionOnly) {
-      return null;
-    }
+  const credits = useSupplierCredits(!quickActionOnly || Boolean(selectedOrder?.supplierName));
+  const refreshError = error || catalogError;
+  const retry = () => {
+    if (catalogError) void loadCatalog();
+    if (error) void loadOrders(failedOrderId.current);
+  };
 
-    return (
-      <PageMessage
-        icon="▤"
-        title="Loading Orders"
-        message="Retrieving purchase orders..."
-      />
-    );
-  }
-
-  if (error) {
-    if (quickActionOnly) {
-      return (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 1200,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "24px",
-            background: "rgba(0, 0, 0, 0.72)",
-            backdropFilter: "blur(4px)",
-          }}
-        >
-          <div
-            style={{
-              width: "100%",
-              maxWidth: "460px",
-              padding: "24px",
-              border: "1px solid #303137",
-              borderRadius: "12px",
-              background: "#17181c",
-              boxShadow:
-                "0 24px 70px rgba(0, 0, 0, 0.45)",
-            }}
-          >
-            <h2
-              style={{
-                margin: 0,
-                fontSize: "18px",
-              }}
-            >
-              Orders Unavailable
-            </h2>
-
-            <p
-              style={{
-                margin: "10px 0 20px",
-                color: "#8b8c93",
-                fontSize: "12px",
-                lineHeight: 1.6,
-              }}
-            >
-              {error}
-            </p>
-
-            <button
-              type="button"
-              onClick={onQuickActionClose}
-              style={secondaryButtonStyle}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <PageMessage
-        icon="!"
-        title="Orders Unavailable"
-        message={error}
-      />
-    );
-  }
-
-  // The Command Center mounts OrdersPage in action-only mode.
-  // In that mode, keep the normal Orders dashboard hidden and render
-  // only the existing New Order -> Order Detail workflow.
   if (quickActionOnly) {
-    return (
-      <>
-        {showNewOrderModal && (
-          <NewOrderModal
-            onClose={() => {
-              setShowNewOrderModal(false);
-              onQuickActionClose?.();
-            }}
-            onCreated={async (
-              createdOrder
-            ) => {
-              setShowNewOrderModal(false);
-
-              await loadPageData();
-
-              setSelectedOrderId(
-                createdOrder.id
-              );
-            }}
-          />
-        )}
-
-        {selectedOrder && (
-          <OrderDetailModal
-            order={selectedOrder}
-            products={products}
-            onClose={() => {
-              setSelectedOrderId(null);
-              onQuickActionClose?.();
-            }}
-            onChanged={async (
-              keepOpenOrderId
-            ) => {
-              await loadPageData();
-
-              setSelectedOrderId(
-                keepOpenOrderId
-              );
-            }}
-          />
-        )}
-      </>
-    );
+    const close = () => onQuickActionClose?.();
+    return <>
+      {showNewOrderModal && <NewOrderModal onClose={close} onCreated={async order => showCreatedOrder(order)} />}
+      {selectedOrder && (catalogReady
+        ? <OrderDetailModal credits={credits} order={selectedOrder} products={products} onClose={close}
+            onChanged={id => loadOrders(id)} refreshError={refreshError} onRetry={retry} refreshing={loading} />
+        : <ModalShell title={selectedOrder.orderNumber} subtitle="Draft order" onClose={close}>
+            <p role={catalogError ? "alert" : "status"}>{catalogError ? "Draft saved. " + catalogError : "Loading product options..."}</p>
+            {catalogError && <button className="secondary-button" onClick={retry}>Retry</button>}
+          </ModalShell>)}
+    </>;
   }
 
   return (
     <>
+      {loading && <p role="status">{orderReady ? "Refreshing orders..." : "Loading orders..."}</p>}
+      {refreshError && <p role="alert">{refreshError} <button type="button" className="secondary-button" onClick={retry}>Retry</button></p>}
       <div className="page-heading orders-heading">
         <div>
           <h2
@@ -510,7 +415,7 @@ export default function OrdersPage({
         </button>
       </div>
 
-      <SupplierCreditsPanel />
+      <SupplierCreditsPanel data={credits} />
       <div className="orders-metrics">
         <OrderMetric
           label="Total Orders"
@@ -755,9 +660,9 @@ export default function OrdersPage({
                       </tr>
                       {selectedOrderId === order.id && <tr><td colSpan={8} className="expanded-row-detail">
                         <div id={`order-detail-${order.id}`}>
-                          <OrderDetailModal inline order={order} products={products}
+                          <OrderDetailModal credits={credits} inline order={order} products={products}
                             onClose={() => setSelectedOrderId(null)}
-                            onChanged={async (id) => { await loadPageData(); setSelectedOrderId(id); }} />
+                            onChanged={id => loadOrders(id)} />
                         </div>
                       </td></tr>}
                       </Fragment>
@@ -775,17 +680,7 @@ export default function OrdersPage({
           onClose={() =>
             setShowNewOrderModal(false)
           }
-          onCreated={async (
-            createdOrder
-          ) => {
-            setShowNewOrderModal(false);
-
-            await loadPageData();
-
-            setSelectedOrderId(
-              createdOrder.id
-            );
-          }}
+          onCreated={async order => showCreatedOrder(order)}
         />
       )}
 
@@ -797,6 +692,11 @@ export default function OrdersPage({
 // ---------------------------------------------------------
 // NEW ORDER MODAL
 // ---------------------------------------------------------
+
+function upsertOrder(orders: Order[], order: Order) {
+  return [order, ...orders.filter(current => current.id !== order.id)]
+    .sort((a, b) => b.orderDate.localeCompare(a.orderDate) || b.id - a.id);
+}
 
 function NewOrderModal({
   order,
@@ -840,11 +740,14 @@ function NewOrderModal({
     }));
   }
 
+  const submissionPending = useRef(false);
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
 
+    if (submissionPending.current) return;
     if (!form.orderDate) {
       setError(
         "Order date is required."
@@ -854,6 +757,7 @@ function NewOrderModal({
     }
 
     try {
+      submissionPending.current = true;
       setSaving(true);
       setError(null);
 
@@ -923,6 +827,7 @@ function NewOrderModal({
           : "Order could not be saved."
       );
     } finally {
+      submissionPending.current = false;
       setSaving(false);
     }
   }
@@ -1048,11 +953,17 @@ function OrderDetailModal({
   products,
   onClose,
   onChanged,
+  credits,
+  refreshError, onRetry, refreshing,
 }: {
   inline?: boolean;
   order: Order;
   products: Product[];
   onClose: () => void;
+  refreshError?: string | null;
+  onRetry?: () => void;
+  refreshing?: boolean;
+  credits: ReturnType<typeof useSupplierCredits>;
   onChanged: (
     orderId: number
   ) => Promise<void>;
@@ -1164,9 +1075,7 @@ function OrderDetailModal({
       // Finalizing an order changes both sealed inventory and sealed funds.
       // Let the Command Center and other listening components refresh
       // immediately without requiring a full-page reload.
-      window.dispatchEvent(
-        new Event("business-data-changed")
-      );
+      notifyBusinessChange("inventory", "funds", "accounting", "position", "credits", "recommendations");
       setShowFinalizeReview(false);
     } catch (error) {
       console.error(
@@ -1195,7 +1104,7 @@ function OrderDetailModal({
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error ?? "Order could not be marked On the Way.");
       await onChanged(order.id);
-      window.dispatchEvent(new Event("business-data-changed"));
+      notifyBusinessChange("inventory", "position", "recommendations");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Order could not be marked On the Way.");
     } finally {
@@ -1217,6 +1126,8 @@ function OrderDetailModal({
       wide
     >
       {isDraft && <button type="button" style={smallButtonStyle} disabled={working} onClick={() => setEditingOrder(true)}>Edit Order Information & Costs</button>}
+      {refreshing && <p role="status">Refreshing order...</p>}
+      {refreshError && <p role="alert">Order data could not be refreshed. <button type="button" className="secondary-button" onClick={onRetry}>Retry</button></p>}
       <OrderSupplier order={order} onChanged={() => onChanged(order.id)} />
       <OrderAmendmentHistory order={order} />
       {!isDraft && <p>Original funding ? Supplier Credit: {money(order.creditApplications?.reduce((sum, item) => sum + Number(item.amountApplied), 0) ?? 0)} ? Cash: {money(-Number(order.fundEntry?.amount ?? 0))}</p>}
@@ -1693,7 +1604,7 @@ function OrderDetailModal({
           working={working}
           error={error}
           onBack={() => setShowFinalizeReview(false)}
-          funding={<CreditFunding supplier={order.supplierName} total={total} applications={creditApplications} onChange={setCreditApplications} disabled={working} />}
+          funding={<CreditFunding data={credits} supplier={order.supplierName} total={total} applications={creditApplications} onChange={setCreditApplications} disabled={working} />}
           onFinalize={() => void finalizeOrder()}
         />
       )}
@@ -1705,7 +1616,7 @@ function OrderDetailModal({
           onReceived={async () => {
             setShowReceiveItems(false);
             await onChanged(order.id);
-            window.dispatchEvent(new Event("business-data-changed"));
+            notifyBusinessChange("inventory", "position", "recommendations");
           }}
         />
       )}
@@ -1713,7 +1624,7 @@ function OrderDetailModal({
         <OrderCorrectionModal order={order} products={products} onClose={() => setShowCorrection(false)} onCorrected={async () => {
           setShowCorrection(false);
           await onChanged(order.id);
-          window.dispatchEvent(new Event("business-data-changed"));
+          notifyBusinessChange("inventory", "funds", "accounting", "position", "recommendations");
         }} />
       )}
       {showCorrectionHistory && !isDraft && (
@@ -2048,6 +1959,7 @@ function AddOrderLineModal({
   onAdded: () => Promise<void>;
 }) {
   const [catalogProducts, setCatalogProducts] = useState(products);
+  const catalogRefresh = useLatestRead();
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const activeProducts =
     catalogProducts.filter(
@@ -2258,12 +2170,21 @@ function AddOrderLineModal({
           products={catalogProducts}
           onClose={() => setShowCreateProduct(false)}
           onSaved={async (createdProduct) => {
-            const response = await adminFetch("/api/products");
-            if (!response.ok) {
-              throw new Error("Product was created, but the product list could not be refreshed.");
+            setCatalogProducts(current => [...current, createdProduct]);
+            if (createdProduct.unitType === "CASE") {
+              const request = new AbortController();
+              catalogRefresh.current?.abort();
+              catalogRefresh.current = request;
+              try {
+                const response = await adminFetch("/api/products", { signal: request.signal });
+                if (!response.ok) throw new Error();
+                const data = await response.json() as Product[];
+                if (request.signal.aborted) return;
+                setCatalogProducts(data);
+              } catch {
+                if (!request.signal.aborted) setError("Product saved. Matching Box options could not be refreshed.");
+              }
             }
-            const refreshedProducts = await response.json() as Product[];
-            setCatalogProducts(refreshedProducts);
             updateForm("purchasedProductId", String(createdProduct.id));
             setShowCreateProduct(false);
           }}
@@ -2765,28 +2686,6 @@ function CostRow({
       >
         {value}
       </strong>
-    </div>
-  );
-}
-
-function PageMessage({
-  icon,
-  title,
-  message,
-}: {
-  icon: string;
-  title: string;
-  message: string;
-}) {
-  return (
-    <div className="page-placeholder">
-      <div className="placeholder-icon">
-        {icon}
-      </div>
-
-      <h2>{title}</h2>
-
-      <p>{message}</p>
     </div>
   );
 }

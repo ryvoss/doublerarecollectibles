@@ -68,6 +68,7 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
       ...init,
       credentials: init.credentials ?? "same-origin",
     });
+    init.signal?.throwIfAborted();
     return handleAdminResponse(response);
   }
 

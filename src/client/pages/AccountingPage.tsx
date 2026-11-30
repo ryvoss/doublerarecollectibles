@@ -1,3 +1,4 @@
+import { affectsBusinessResource, notifyBusinessChange } from "../businessRefresh";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { adminFetch } from "../adminFetch";
@@ -12,22 +13,28 @@ export default function AccountingPage({onView}: {onView:(source:"SALE"|"ORDER"|
   const [type,setType]=useState("All"),[category,setCategory]=useState("All"),[ascending,setAscending]=useState(false);
   const [report,setReport]=useState<AccountingReport|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[refresh,setRefresh]=useState(0);
   const [editing,setEditing]=useState<Expense|null>(null),[facts,setFacts]=useState<ExpenseFacts>(newExpense),[saving,setSaving]=useState(false),[formError,setFormError]=useState("");
+  const pending = useRef(false);
+  const [saved, setSaved] = useState(false);
+  const [loadedQuery, setLoadedQuery] = useState("");
+  const query = new URLSearchParams({range, ...(range === "Custom" ? {from,to} : {})}).toString();
   const dialog=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{const changed=()=>setRefresh(n=>n+1);window.addEventListener("business-data-changed",changed);return()=>window.removeEventListener("business-data-changed",changed);},[]);
+  useEffect(()=>{const changed=(event: Event)=>{if(affectsBusinessResource(event,"accounting"))setRefresh(n=>n+1);};window.addEventListener("business-data-changed",changed);return()=>window.removeEventListener("business-data-changed",changed);},[]);
   useEffect(()=>{
     const controller=new AbortController();setLoading(true);setError("");
-    const query=new URLSearchParams({range,...(range === "Custom" ? {from,to} : {})});
-    void adminFetch(`/api/accounting/ledger?${query}`,{signal:controller.signal}).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.error);if(!controller.signal.aborted)setReport(data);}).catch(cause=>{if(!controller.signal.aborted)setError(cause.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    void adminFetch(`/api/accounting/ledger?${query}`,{signal:controller.signal}).then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.error);if(!controller.signal.aborted){setReport(data);setLoadedQuery(query);}}).catch(cause=>{if(!controller.signal.aborted)setError(cause.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
-  },[range,from,to,refresh]);
+  },[query,refresh]);
   function open(expense:Expense|null) {setEditing(expense);setFacts(expense ? {date:expense.date,description:expense.description,category:expense.category,amount:expense.amount,paidFrom:expense.paidFrom} : newExpense());setFormError("");dialog.current?.showModal();}
   async function save(event:FormEvent) {event.preventDefault();await mutate(editing ? "PATCH" : "POST",editing?.id,{...facts,...(editing ? {version:editing.version} : {})});}
   async function mutate(method:string,id:number|undefined,body:unknown) {
+    if (pending.current) return;
+    pending.current = true;
     setSaving(true);setFormError("");try {
       const response=await adminFetch(`/api/accounting/expenses${id ? `/${id}` : ""}`,{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-      const data=await response.json();if(!response.ok)throw new Error(data.error);dialog.current?.close();window.dispatchEvent(new Event("business-data-changed"));
-    } catch(cause){setFormError(cause instanceof Error ? cause.message : "Expense could not be saved.");}finally{setSaving(false);}
+      const data=await response.json();if(!response.ok)throw new Error(data.error);dialog.current?.close();setSaved(true);notifyBusinessChange("accounting","funds","position");
+    } catch(cause){setFormError(cause instanceof Error ? cause.message : "Expense could not be saved.");}finally{pending.current=false;setSaving(false);}
   }
+  const sameScope = loadedQuery === query;
   const rows=selectLedger(report?.rows ?? [],type,category,ascending);
   return <section className="accounting-page"><header><h2>Accounting</h2><button className="primary-button" onClick={()=>open(null)}>Add Expense</button></header>
     <div className="accounting-filters"><label>Period<select value={range} onChange={e=>setRange(e.target.value)}>{accountingRanges.map(value=><option key={value}>{value}</option>)}</select></label>
@@ -36,7 +43,10 @@ export default function AccountingPage({onView}: {onView:(source:"SALE"|"ORDER"|
       <label>Category<select value={category} onChange={e=>setCategory(e.target.value)}>{["All","Sales","Inventory",...expenseCategories].map(value=><option key={value}>{value}</option>)}</select></label>
       <button className="secondary-button" onClick={()=>setRefresh(n=>n+1)} disabled={loading}>Refresh</button>
     </div>
-    {loading ? <p role="status">Loading ledger...</p> : error ? <p role="alert">{error}</p> : report && <>
+    {loading && <p role="status">{sameScope ? "Refreshing ledger..." : "Loading selected period..."}</p>}
+    {saved && !error && <p role="status">Expense saved.</p>}
+    {error && <p role="alert">{saved ? "Expense saved. Unable to refresh accounting data. " : ""}{error} <button type="button" className="secondary-button" onClick={() => setRefresh(n => n + 1)}>Retry</button></p>}
+    {sameScope && report && <>
       <div className="accounting-summary" aria-label="Selected period summary">{([["Revenue","revenue"],["COGS","cogs"],["Gross Profit","grossProfit"],["Expenses","expenses"],["Net Operating Profit","netOperatingProfit"],["Inventory Acquired (net)","inventoryPurchases"],["Inventory Cash Paid (net)","inventoryCashPaid"],["Net Cash Movement","netCashMovement"]] as const).map(([label,key])=><span key={key}>{label}<strong>{money(report.summary[key])}</strong></span>)}</div>
       <p className="accounting-note">Totals cover the selected period; type/category filters only narrow rows. Profit uses sealed Sales less allocation COGS and expenses. Inventory purchases are separate. Cash movement includes all existing Funds entries, including contributions, refunds, pack proceeds and Singles reconciliation.</p>
       <div className="accounting-scroll"><table><thead><tr><th aria-sort={ascending ? "ascending" : "descending"}><button onClick={()=>setAscending(!ascending)}>Date {ascending ? "Asc" : "Desc"}</button></th><th>Type</th><th>Description</th><th className="accounting-secondary">Category</th><th className="accounting-amount">Amount</th><th className="accounting-secondary">Paid From / Method</th><th className="accounting-secondary">Reference</th><th>Actions</th></tr></thead>

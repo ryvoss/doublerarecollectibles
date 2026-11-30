@@ -1,3 +1,4 @@
+import { affectsBusinessResource, useLatestRead } from "../businessRefresh";
 import { useEffect, useState } from "react";
 import { adminFetch } from "../adminFetch";
 const money = (value: unknown) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
@@ -11,11 +12,48 @@ async function request(path: string, body?: unknown) {
   if (!response.ok) throw new Error(data.error ?? "Purchasing request failed.");
   return data;
 }
-export function SupplierCreditsPanel() {
-  const [credits, setCredits] = useState<Credit[]>([]), [error, setError] = useState(""), [loading, setLoading] = useState(true);
-  useEffect(() => { let active = true; const load = () => { setLoading(true); void request("supplier-credits").then(data => { if (active) { setCredits(data); setError(""); } }).catch(cause => { if (active) setError(String(cause.message)); }).finally(() => { if (active) setLoading(false); }); }; load(); window.addEventListener("business-data-changed", load); return () => { active = false; window.removeEventListener("business-data-changed", load); }; }, []);
+export function useSupplierCredits(enabled: boolean) {
+  const [credits, setCredits] = useState<Credit[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const read = useLatestRead();
+  async function load() {
+    read.current?.abort();
+    const request = new AbortController();
+    read.current = request;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await adminFetch("/api/orders/supplier-credits", { signal: request.signal });
+      if (!response.ok) throw new Error("Supplier credits could not be refreshed.");
+      const data = await response.json() as Credit[];
+      if (!request.signal.aborted) setCredits(data);
+    } catch (cause) {
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Supplier credits could not be refreshed.");
+    } finally {
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!enabled) return;
+    void load();
+    const refresh = (event: Event) => {
+      if (affectsBusinessResource(event, "credits")) void load();
+    };
+    window.addEventListener("business-data-changed", refresh);
+    return () => {
+      read.current?.abort();
+      window.removeEventListener("business-data-changed", refresh);
+    };
+  }, [enabled]);
+  return { credits, error, loading, retry: load };
+}
+
+type CreditData = ReturnType<typeof useSupplierCredits>;
+
+export function SupplierCreditsPanel({ data: { credits, error, loading, retry } }: { data: CreditData }) {
   return <details className="panel purchasing-panel"><summary>Supplier Credits ? {money(credits.reduce((sum, credit) => sum + Number(credit.remainingAmount), 0))} remaining</summary>
-    {loading && <p role="status">Loading credits?</p>}{error && <p role="alert">{error}</p>}
+    {loading && <p role="status">Loading credits...</p>}{error && <p role="alert">{error} <button type="button" onClick={retry}>Retry</button></p>}
     {!loading && !error && !credits.length && <p>No supplier credits have been created.</p>}
     {!!credits.length && <div className="table-scroll"><table className="orders-table"><thead><tr>{["Supplier", "Original", "Remaining", "Source Order", "Created", "Applications", "Status"].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{credits.map(credit => <tr key={credit.id}><td>{credit.supplierName}</td><td>{money(credit.originalAmount)}</td><td>{money(credit.remainingAmount)}</td><td>{credit.sourceOrder.orderNumber}<small> ? {credit.reason}</small></td><td>{new Date(credit.createdAt).toLocaleDateString()}</td><td>{credit.applications.map(item => <div key={item.id}>{item.order.orderNumber} ? {money(item.amountApplied)}</div>)}</td><td>{Number(credit.remainingAmount) === 0 ? "Used" : Number(credit.remainingAmount) < Number(credit.originalAmount) ? "Partially used" : "Available"}</td></tr>)}</tbody></table></div>}
   </details>;
@@ -25,12 +63,10 @@ export function OrderSupplier({ order, onChanged }: { order: PurchasingOrder; on
   if (order.supplierName) return <p>Supplier: <strong>{order.supplierName}</strong></p>;
   return <section className="purchasing-panel"><label>Supplier <input maxLength={160} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label> <button type="button" className="secondary-button" disabled={busy || !name.trim()} onClick={() => { setBusy(true); setError(""); void request(`${order.id}/supplier`, { supplierName: name }).then(onChanged).catch(cause => setError(cause.message)).finally(() => setBusy(false)); }}>Assign Supplier</button><small>Required for supplier credits. Confirm the name; it is locked once assigned.</small>{error && <p role="alert">{error}</p>}</section>;
 }
-export function CreditFunding({ supplier, total, applications, onChange, disabled }: { supplier: string | null; total: number; applications: CreditApplication[]; onChange: (value: CreditApplication[]) => void; disabled: boolean }) {
-  const [credits, setCredits] = useState<Credit[]>([]), [error, setError] = useState(""), [loading, setLoading] = useState(true);
-  useEffect(() => { let active = true; void request("supplier-credits").then(data => { if (active) setCredits(data); }).catch(cause => { if (active) setError(cause.message); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
+export function CreditFunding({ supplier, total, applications, onChange, disabled, data: { credits, error, loading, retry } }: { supplier: string | null; total: number; applications: CreditApplication[]; onChange: (value: CreditApplication[]) => void; disabled: boolean; data: CreditData }) {
   const available = credits.filter(credit => credit.supplierName === supplier && Number(credit.remainingAmount) > 0);
   const applied = applications.reduce((sum, item) => sum + Number(item.amountApplied), 0);
-  return <section className="purchasing-panel"><h3>Funding</h3><p>Order / inventory cost: <strong>{money(total)}</strong></p><p>Supplier credit available: {loading ? "Loading?" : money(available.reduce((sum, credit) => sum + Number(credit.remainingAmount), 0))}</p>{!supplier && <p>Assign a supplier on the order to use credit.</p>}{error && <p role="alert">{error}</p>}
+  return <section className="purchasing-panel"><h3>Funding</h3><p>Order / inventory cost: <strong>{money(total)}</strong></p><p>Supplier credit available: {loading ? "Loading..." : money(available.reduce((sum, credit) => sum + Number(credit.remainingAmount), 0))}</p>{!supplier && <p>Assign a supplier on the order to use credit.</p>}{supplier && error && <p role="alert">{error} <button type="button" onClick={retry}>Retry</button></p>}
     {available.map(credit => <label key={credit.id}>Apply credit from {credit.sourceOrder.orderNumber} (available {money(credit.remainingAmount)})<input type="number" min="0" max={Math.min(Number(credit.remainingAmount), total)} step="0.01" disabled={disabled} value={applications.find(item => item.supplierCreditId === credit.id)?.amountApplied ?? ""} onChange={event => onChange([...applications.filter(item => item.supplierCreditId !== credit.id), ...(Number(event.target.value) > 0 ? [{ supplierCreditId: credit.id, amountApplied: event.target.value }] : [])])} /></label>)}
     <p>Supplier credit applied: {money(applied)} ? Cash required: <strong>{money(total - applied)}</strong></p>{applied > total && <p role="alert">Credit exceeds order cost. Reduce the amount.</p>}<small>Credit pays for inventory; it does not reduce landed cost.</small>
   </section>;

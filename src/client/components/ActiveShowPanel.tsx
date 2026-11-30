@@ -1,3 +1,4 @@
+import { affectsBusinessResource, useLatestRead } from "../businessRefresh";
 import { adminFetch } from "../adminFetch";
 import ShowSaleActions from "./ShowSaleActions";
 import { inputStyle } from "./uiStyles";
@@ -380,8 +381,7 @@ export default function ActiveShowPanel() {
   const [activeVisit, setActiveVisit] =
     useState<ShowVisit | null>(null);
 
-  const [shows, setShows] =
-    useState<Show[]>([]);
+
 
   const [performance, setPerformance] =
     useState<VisitPerformance | null>(
@@ -413,14 +413,20 @@ export default function ActiveShowPanel() {
   // LOAD ACTIVE VISIT
   // -------------------------------------------------------
 
+  const activeRead = useLatestRead();
+  const workspaceRead = useLatestRead();
+
   const loadActiveVisit =
     useCallback(async () => {
+      activeRead.current?.abort();
+      const request = new AbortController();
+      activeRead.current = request;
       try {
         setLoading(true);
         setError(null);
 
         const response = await adminFetch(
-          "/api/shows/active-visit"
+          "/api/shows/active-visit", { signal: request.signal }
         );
 
         if (!response.ok) {
@@ -435,10 +441,9 @@ export default function ActiveShowPanel() {
         const data =
           (await response.json()) as ActiveVisitResponse;
 
-        setActiveVisit(
-          data.activeVisit
-        );
+        if (!request.signal.aborted) setActiveVisit(data.activeVisit);
       } catch (error) {
+        if (request.signal.aborted) return;
         console.error(
           "Active show visit loading error:",
           error
@@ -450,16 +455,17 @@ export default function ActiveShowPanel() {
             : "Active show visit could not be loaded."
         );
       } finally {
-        setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       }
-    }, []);
+    }, [activeRead]);
 
   useEffect(() => {
     void loadActiveVisit();
   }, [loadActiveVisit]);
 
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (event: Event) => {
+      if (!affectsBusinessResource(event, "shows")) return;
       void loadActiveVisit();
       if (activeVisit && showVisitModal) void loadVisitWorkspace(activeVisit.id);
     };
@@ -471,42 +477,12 @@ export default function ActiveShowPanel() {
   // LOAD SHOW LIST
   // -------------------------------------------------------
 
-  async function loadShows() {
-    try {
-      const response = await adminFetch(
-        "/api/shows"
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          await readApiError(
-            response,
-            "Shows could not be loaded."
-          )
-        );
-      }
-
-      const data =
-        (await response.json()) as Show[];
-
-      setShows(data);
-    } catch (error) {
-      console.error(
-        "Show loading error:",
-        error
-      );
-
-      throw error;
-    }
-  }
-
-  // -------------------------------------------------------
-  // LOAD ACTIVE VISIT DETAILS
-  // -------------------------------------------------------
-
   async function loadVisitWorkspace(
     visitId: number
   ) {
+    workspaceRead.current?.abort();
+    const request = new AbortController();
+    workspaceRead.current = request;
     try {
       setError(null);
 
@@ -515,11 +491,11 @@ export default function ActiveShowPanel() {
         visitResponse,
       ] = await Promise.all([
         adminFetch(
-          `/api/shows/visits/${visitId}/performance`
+          `/api/shows/visits/${visitId}/performance`, { signal: request.signal }
         ),
 
         adminFetch(
-          `/api/shows/visits/${visitId}`
+          `/api/shows/visits/${visitId}`, { signal: request.signal }
         ),
       ]);
 
@@ -547,6 +523,7 @@ export default function ActiveShowPanel() {
       const visitData =
         (await visitResponse.json()) as VisitDetail;
 
+      if (request.signal.aborted) return;
       setPerformance(
         performanceData
       );
@@ -555,6 +532,7 @@ export default function ActiveShowPanel() {
         visitData
       );
     } catch (error) {
+      if (request.signal.aborted) return;
       console.error(
         "Show visit workspace loading error:",
         error
@@ -572,20 +550,9 @@ export default function ActiveShowPanel() {
   // OPEN START VISIT
   // -------------------------------------------------------
 
-  async function openStartVisit() {
-    try {
-      setError(null);
-
-      await loadShows();
-
-      setShowStartModal(true);
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Shows could not be loaded."
-      );
-    }
+  function openStartVisit() {
+    setError(null);
+    setShowStartModal(true);
   }
 
   // -------------------------------------------------------
@@ -597,9 +564,7 @@ export default function ActiveShowPanel() {
       return;
     }
 
-    await loadVisitWorkspace(
-      activeVisit.id
-    );
+    void loadVisitWorkspace(activeVisit.id);
 
     setShowEndForm(false);
     setShowReview(false);
@@ -618,7 +583,8 @@ export default function ActiveShowPanel() {
     setVisitDetail(null);
 
     // The active visit disappears immediately after finalization.
-    await loadActiveVisit();
+    workspaceRead.current?.abort();
+    setActiveVisit(null);
 
     // Finalizing a Show can change the Singles Funds balance and Show
     // history, so let the rest of the dashboard refresh without requiring
@@ -798,7 +764,6 @@ export default function ActiveShowPanel() {
 
       {showStartModal && (
         <StartVisitModal
-          shows={shows}
           onClose={() =>
             setShowStartModal(false)
           }
@@ -809,10 +774,7 @@ export default function ActiveShowPanel() {
 
             setActiveVisit(visit);
 
-            await loadVisitWorkspace(
-              visit.id
-            );
-
+            void loadVisitWorkspace(visit.id);
             setShowVisitModal(true);
 
             // Starting a visit changes Show state throughout the app.
@@ -838,6 +800,7 @@ export default function ActiveShowPanel() {
               showReview
             }
             onClose={() => {
+              workspaceRead.current?.abort();
               setShowVisitModal(false);
               setShowEndForm(false);
               setShowReview(false);
@@ -877,16 +840,37 @@ export default function ActiveShowPanel() {
 // ---------------------------------------------------------
 
 function StartVisitModal({
-  shows,
   onClose,
   onStarted,
 }: {
-  shows: Show[];
   onClose: () => void;
   onStarted: (
     visit: ShowVisit
   ) => Promise<void>;
 }) {
+  const [shows, setShows] = useState<Show[]>([]);
+  const [showsLoading, setShowsLoading] = useState(true);
+  const [showsError, setShowsError] = useState("");
+  const [showsRetry, setShowsRetry] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    setShowsLoading(true);
+    setShowsError("");
+    void adminFetch("/api/shows", { signal: request.signal }).then(async response => {
+      if (!response.ok) throw new Error("Shows could not be loaded.");
+      const data = await response.json() as Show[];
+      if (request.signal.aborted) return;
+      setShows(data);
+      const firstShow = data.find(show => show.active);
+      if (firstShow) setForm(current => current.showId ? current : { ...current, showId: String(firstShow.id) });
+    }).catch(cause => {
+      if (!request.signal.aborted) setShowsError(cause.message);
+    }).finally(() => {
+      if (!request.signal.aborted) setShowsLoading(false);
+    });
+    return () => request.abort();
+  }, [showsRetry]);
+
   const activeShows =
     shows.filter(
       (show) => show.active
@@ -933,14 +917,14 @@ function StartVisitModal({
   const [selectedPacks, setSelectedPacks] = useState<Record<number, { selected: boolean; quantity: string; declaredValue: string }>>({});
 
   useEffect(() => {
-    let cancelled = false;
+    const request = new AbortController();
     async function loadPacks() {
       try {
         setPacksLoading(true);
-        const response = await adminFetch("/api/shows/packs/available");
+        const response = await adminFetch("/api/shows/packs/available", { signal: request.signal });
         if (!response.ok) throw new Error(await readApiError(response, "Pack inventory could not be loaded."));
         const items = (await response.json()) as AvailablePackProduct[];
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           setAvailablePacks(items);
           setSelectedPacks(Object.fromEntries(items.map(item => [item.sourceBoxProductId, {
             selected: false,
@@ -949,13 +933,13 @@ function StartVisitModal({
           }])));
         }
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "Pack inventory could not be loaded.");
+        if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Pack inventory could not be loaded.");
       } finally {
-        if (!cancelled) setPacksLoading(false);
+        if (!request.signal.aborted) setPacksLoading(false);
       }
     }
     void loadPacks();
-    return () => { cancelled = true; };
+    return () => { request.abort(); };
   }, []);
 
   // The live Singles ledger is the source of truth for both the total
@@ -963,14 +947,14 @@ function StartVisitModal({
   // load the persistent Cash and Digital balances and use those exact
   // values as the starting Show snapshot.
   useEffect(() => {
-    let cancelled = false;
+    const request = new AbortController();
 
     async function loadSinglesFunds() {
       try {
         setFundsLoading(true);
 
         const response = await adminFetch(
-          "/api/funds/summary"
+          "/api/funds/summary", { signal: request.signal }
         );
 
         if (!response.ok) {
@@ -1012,7 +996,7 @@ function StartVisitModal({
           );
         }
 
-        if (cancelled) {
+        if (request.signal.aborted) {
           return;
         }
 
@@ -1042,7 +1026,7 @@ function StartVisitModal({
             singlesDigital.toFixed(2),
         }));
       } catch (error) {
-        if (cancelled) {
+        if (request.signal.aborted) {
           return;
         }
 
@@ -1057,7 +1041,7 @@ function StartVisitModal({
             : "Singles funds could not be loaded."
         );
       } finally {
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           setFundsLoading(false);
         }
       }
@@ -1066,7 +1050,7 @@ function StartVisitModal({
     void loadSinglesFunds();
 
     return () => {
-      cancelled = true;
+      request.abort();
     };
   }, []);
 
@@ -1406,7 +1390,7 @@ function StartVisitModal({
         }
       >
         <ModalBody>
-          {activeShows.length ===
+          {showsLoading ? <p role="status">Loading Shows...</p> : showsError ? <p role="alert">{showsError} <button type="button" className="secondary-button" onClick={() => setShowsRetry(value => value + 1)}>Retry</button></p> : activeShows.length ===
           0 ? (
             <NoticeBox>
               No active Shows are
@@ -2405,7 +2389,7 @@ function ActiveVisitModal({
             setSelectedInventory(null);
             setSaleNotice(`${saleNumber} recorded successfully.`);
             window.setTimeout(() => setSaleNotice(null), 3500);
-            await Promise.all([loadInventory(), onRefresh()]);
+            void loadInventory();
             notifyBusinessDataChanged();
           }}
         />
@@ -2420,7 +2404,8 @@ function ActiveVisitModal({
           setPackAction(null);
           setSaleNotice(message);
           window.setTimeout(() => setSaleNotice(null), 3500);
-          await Promise.all([loadPackSnapshots(), loadInventory(), onRefresh()]);
+          void loadPackSnapshots();
+          void loadInventory();
           notifyBusinessDataChanged();
         }}
       />}

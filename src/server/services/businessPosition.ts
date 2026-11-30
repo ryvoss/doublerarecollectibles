@@ -63,8 +63,8 @@ export function calculateSealedInventoryPosition(products: BusinessPositionProdu
   };
 }
 
-export async function calculateBusinessPosition() {
-  return prisma.$transaction(async tx => {
+export async function calculateBusinessPosition(database: Pick<typeof prisma, "$transaction"> = prisma) {
+  return database.$transaction(async tx => {
   const [fundGroups, products, visits, credits] = await Promise.all([
     tx.fundEntry.groupBy({ by: ["source"], _sum: { amount: true } }),
     tx.product.findMany({
@@ -111,8 +111,11 @@ export async function calculateBusinessPosition() {
   }, { isolationLevel: "RepeatableRead" });
 }
 
-export async function captureBusinessPositionSnapshot(now = new Date()) {
-  const position = await calculateBusinessPosition();
+export async function captureBusinessPositionSnapshot(
+  now = new Date(),
+  database: Pick<typeof prisma, "$transaction" | "businessPositionSnapshot"> = prisma,
+) {
+  const position = await calculateBusinessPosition(database);
   const snapshotDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const data = {
     snapshotAt: now,
@@ -127,5 +130,36 @@ export async function captureBusinessPositionSnapshot(now = new Date()) {
     missingExpectedPriceProducts: position.missingExpectedPriceProducts,
     missingExpectedPriceUnits: position.missingExpectedPriceUnits,
   };
-  return prisma.businessPositionSnapshot.upsert({ where: { snapshotDate }, create: { snapshotDate, ...data }, update: data });
+  return database.businessPositionSnapshot.upsert({ where: { snapshotDate }, create: { snapshotDate, ...data }, update: data });
+}
+
+export function projectBusinessPositionHistory(
+  snapshots: Awaited<ReturnType<typeof prisma.businessPositionSnapshot.findMany>>,
+  interval: "weekly" | "monthly",
+) {
+  const grouped = new Map<string, typeof snapshots[number]>();
+  for (const snapshot of snapshots) {
+    const date = new Date(snapshot.snapshotDate);
+    let period: string;
+    if (interval === "monthly") period = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+    else {
+      const monday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+      period = monday.toISOString().slice(0, 10);
+    }
+    grouped.set(period, snapshot);
+  }
+  return [...grouped.entries()].map(([period, snapshot]) => ({
+    period, snapshotDate: snapshot.snapshotDate, snapshotAt: snapshot.snapshotAt,
+    totalBusinessFunds: Number(snapshot.totalBusinessFunds), sealedFunds: Number(snapshot.sealedFunds), singlesFunds: Number(snapshot.singlesFunds),
+    supplierCreditBalance: Number(snapshot.supplierCreditBalance),
+    sealedInventoryCost: Number(snapshot.sealedInventoryCost),
+    sealedInventoryOnHandCost: Number(snapshot.sealedInventoryOnHandCost),
+    sealedInventoryInboundCost: Number(snapshot.sealedInventoryInboundCost),
+    singlesInventoryValue: snapshot.singlesInventoryValue === null ? null : Number(snapshot.singlesInventoryValue),
+    totalBusinessValue: snapshot.totalBusinessValue === null ? null : Number(snapshot.totalBusinessValue), sealedExpectedRetail: Number(snapshot.sealedExpectedRetail),
+    expectedPricingComplete: snapshot.expectedPricingComplete,
+    missingExpectedPriceProducts: snapshot.missingExpectedPriceProducts,
+    missingExpectedPriceUnits: snapshot.missingExpectedPriceUnits,
+  }));
 }
