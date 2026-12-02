@@ -4,7 +4,7 @@ import { clearAdminCsrfToken } from "../adminFetch";
 
 type AdminLoginPageProps = {
   initialError?: string | null;
-  onAuthenticated: () => void;
+  onAuthenticated: (session: { authenticated: boolean; user?: { id: number }; cacheScope?: string }) => void;
 };
 
 export default function AdminLoginPage({
@@ -32,7 +32,7 @@ export default function AdminLoginPage({
       }
       clearAdminCsrfToken();
       setPassword("");
-      onAuthenticated();
+      onAuthenticated(await response.json());
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Login failed");
     } finally {

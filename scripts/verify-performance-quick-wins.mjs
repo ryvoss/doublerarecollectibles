@@ -15,6 +15,9 @@ import Reports from './src/client/pages/ReportsPage';
 import App from './src/App';
 import RootApp from './src/RootApp';
 import Editor from './src/client/components/StorefrontContentManager';
+import AdminQueryProvider from './src/client/queries/AdminQueryProvider';
+import { adminQuery } from './src/client/queries/adminQueries';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PublicCatalogProvider, usePublicCatalog } from './src/client/public/PublicCatalog';
 window.React = React;
 const root = createRoot(document.getElementById('root'));
@@ -24,6 +27,8 @@ window.pending = [];
 window.holdPerformance = false;
 window.holdFunds = false;
 window.failLedger = false;
+window.sessionScope = 'session-one';
+window.rejectActiveVisit = false;
 window.fundsResponses = [];
 window.stockItem = {productId:7,itemId:'BOX-7',productName:'Fixture Box',productType:'SEALED',unitsReceived:5,unitsSold:0,unitsOnHand:5,inventoryValue:50,retailValue:100};
 const fundPayload = balance => ({sealedBalance:balance, singlesBalance:'0',totalBusinessFunds:balance});
@@ -39,14 +44,20 @@ window.fetch = async (url, init = {}) => {
   }
   if (url === '/api/auth/csrf') return Response.json({csrfToken:'x'.repeat(40)});
   if (url === '/api/site/content') return Response.json({categories:[],news:[],announcements:[]});
-  if (url === '/api/auth/session') return Response.json({authenticated:true});
+  if (url === '/api/auth/session') return Response.json({authenticated:true,user:{id:1},cacheScope:sessionScope});
+  if (url === '/api/auth/logout') return new Response(null, {status:204});
   if (url === '/api/health') return Response.json({status:'ok'});
   if (url === '/api/funds/summary') {
     if (window.holdFunds) return new Promise(resolve => fundsResponses.push(balance => resolve(Response.json(fundPayload(balance)))));
     return Response.json(fundPayload('500'));
   }
-  if (url === '/api/shows/active-visit') return Response.json({activeVisit:null});
+  if (url === '/api/shows/active-visit') return rejectActiveVisit ? Response.json({}, {status:401}) : Response.json({activeVisit:null});
   if (url === '/api/shows/sale-options') return Response.json([{id:3,name:'Fixture Show',visits:[{id:4,status:'ACTIVE',visitDate:'2026-11-01',finalizedAt:null}]}]);
+  if (url === '/api/reports/business-position') return Response.json({
+    supplierCreditBalance:0,totalBusinessValue:500,singlesInventoryValue:0,sealedFunds:500,singlesFunds:0,
+    totalBusinessFunds:500,sealedInventoryCost:0,sealedInventoryOnHandCost:0,sealedInventoryInboundCost:0,
+    sealedExpectedRetail:0,expectedPricingComplete:true,missingExpectedPriceProducts:0,missingExpectedPriceUnits:0,
+  });
   if (String(url).startsWith('/api/accounting/ledger')) {
     return window.failLedger ? Response.json({error:'Fixture refresh failure'}, {status:503}) : Response.json(ledger);
   }
@@ -58,9 +69,17 @@ window.fetch = async (url, init = {}) => {
   return Response.json([]);
 };
 window.mount = kind => {
-  root.render(kind === 'reports' ? <Reports/> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : null);
+  root.render(kind === 'reports' ? <AdminQueryProvider><Reports/></AdminQueryProvider> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : kind === 'shared' ? <AdminQueryProvider><SharedProbe/><SharedProbe/></AdminQueryProvider> : null);
 };
-window.mountEditor = () => editor.render(<Editor kind="categories"/>);
+window.mountEditor = () => editor.render(<AdminQueryProvider><Editor kind="categories"/></AdminQueryProvider>);
+function SharedProbe() {
+  const client = useQueryClient();
+  window.inspectedClient = client;
+  const inventory = useQuery(adminQuery.inventory());
+  const funds = useQuery(adminQuery.funds());
+  const products = useQuery(adminQuery.products());
+  return <span className="probe">{inventory.data && funds.data && products.data ? 'ready' : 'pending'}</span>;
+}
 function CatalogState() { const catalog = usePublicCatalog(); return <span id="catalog-state">{catalog.loading ? 'loading' : 'ready'}</span>; }
 window.catalog = pathname => root.render(<PublicCatalogProvider pathname={pathname}><CatalogState/></PublicCatalogProvider>);
 window.change = (selector, value) => {
@@ -129,15 +148,39 @@ try {
   await waitFor("document.querySelector('.report-metrics')?.textContent.includes('$222.00')");
   await evaluate("pending[0](111)"); await pause(100);
   assert.equal(await evaluate("document.querySelector('.report-metrics').textContent.includes('$222.00')"), true);
-  for (const url of ["/api/inventory", "/api/funds/summary", "/api/products", "/api/shows"]) assert.equal(await count(url), 1);
+  for (const url of ["/api/inventory", "/api/funds/summary", "/api/shows"]) assert.equal(await count(url), 1);
+  assert.equal(await count("/api/products"), 0);
   await evaluate("holdPerformance = false; window.dispatchEvent(new Event('business-data-changed'))");
   await waitFor("requests.filter(r=>r.url==='/api/inventory').length === 2 && document.querySelector('.report-metrics')");
-  for (const url of ["/api/funds/summary", "/api/products", "/api/shows"]) assert.equal(await count(url), 2);
+  for (const url of ["/api/funds/summary", "/api/shows"]) assert.equal(await count(url), 2);
   await evaluate("failReference = true; window.dispatchEvent(new Event('business-data-changed'))");
   await waitFor("document.querySelector('[role=alert]')?.textContent.includes('Reference fixture failure')");
   await evaluate("failReference = false; document.querySelector('[role=alert] button').click()");
   await waitFor("document.querySelector('.report-metrics') && !document.querySelector('[role=alert]')");
   console.log('PASS Reports: filter isolation, performance refresh, abort, stale response, business refresh, error/retry');
+
+  const snapshots = "/api/reports/business-position-snapshots?interval=weekly";
+  assert.equal(await count(snapshots), 0);
+  await evaluate("click('Business Health')");
+  await waitFor("button('Refresh history') && !button('Refresh history').disabled");
+  assert.equal(await count(snapshots), 1);
+  await evaluate("click('Overview')");
+  await waitFor("document.querySelector('.report-metrics')");
+  await evaluate("click('Business Health'); window.dispatchEvent(new Event('focus')); changed('position')");
+  await waitFor("button('Refresh history') && !button('Refresh history').disabled");
+  assert.equal(await count(snapshots), 1);
+  await evaluate("click('Refresh history')");
+  await waitFor("requests.filter(r=>r.url.includes('business-position-snapshots')).length===2");
+  assert.equal(await count(snapshots), 2);
+  console.log('PASS Phase 2: snapshot GET runs on explicit entry and refresh only');
+
+  await evaluate("mount('none')"); await pause(50);
+  await evaluate("requests=[]; mount('shared')");
+  await waitFor("[...document.querySelectorAll('.probe')].filter(el=>el.textContent==='ready').length===2");
+  for (const url of ["/api/inventory", "/api/funds/summary", "/api/products"]) assert.equal(await count(url), 1);
+  await evaluate("window.dispatchEvent(new Event('admin-auth-lost'))");
+  assert.equal(await evaluate("inspectedClient.getQueryCache().getAll().length"), 0);
+  console.log('PASS Phase 2: simultaneous requests share one read; auth loss clears query data');
 
   await evaluate("mount('none')"); await pause(50);
   await evaluate("requests = []; window.clock = 100000; Date.now = () => clock; catalog('/')");
@@ -158,6 +201,14 @@ try {
   await waitFor("document.querySelector('#editor form') && requests.some(r=>r.url==='/api/inventory')");
   await pause(100);
   const inventoryBefore = await count("/api/inventory");
+  assert.equal(inventoryBefore, 1);
+  assert.equal(await count("/api/funds/summary"), 1);
+  assert.equal(await count("/api/shows/active-visit"), 1);
+  await evaluate("click('Start Show')");
+  await waitFor("requests.some(r=>r.url==='/api/shows/packs/available')");
+  assert.equal(await count("/api/funds/summary"), 1);
+  await evaluate("click('Cancel')");
+  await waitFor("!button('Cancel')");
   await evaluate("change('#editor input:not([type])', 'Fixture category')"); await pause(40);
   await evaluate(`change('#editor input[maxlength="100"]', 'fixture-category')`); await pause(40);
   await evaluate("document.querySelector('#editor form').requestSubmit()");
@@ -185,6 +236,7 @@ try {
   await evaluate("document.querySelector('.orders-modal-header button').click(); requests=[]; document.querySelectorAll('.command-actions button')[1].click()");
   await waitFor("document.querySelector('.sales-modal form')?.textContent.includes('Fixture Box')");
   assert.equal(await count("/api/sales"), 0);
+  assert.equal(await count("/api/products"), 0);
   assert.equal(await count("/api/inventory"), 0);
   assert.equal(await count("/api/shows"), 0);
   assert.equal(await count("/api/shows/sale-options"), 1);
@@ -247,20 +299,46 @@ try {
   await waitFor("document.body.innerText.includes('Expense saved. Unable to refresh accounting data.')");
   assert.equal(await count("/api/accounting/expenses"), 1);
   assert.equal(await count("/api/inventory"), 0);
+  assert.equal(await count("/api/funds/summary"), 0);
   assert.equal(await evaluate("document.body.innerText.includes('Fixture ledger entry')"), true);
   await evaluate("failLedger=false; click('Retry',document.querySelector('.accounting-page'))");
   await waitFor("!document.body.innerText.includes('Fixture refresh failure')");
   assert.equal(await count("/api/accounting/expenses"), 1);
   console.log('PASS Phase 1: expense success survives refresh failure; retry only reads');
 
+  await evaluate("requests=[]; [...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Inventory')).click()");
+  await waitFor("document.querySelector('.inventory-page')?.textContent.includes('Fixture Box')");
+  assert.equal(await count("/api/inventory"), 0);
+  assert.equal(await count("/api/pack-pools/inventory"), 1);
+  await evaluate("[...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Accounting')).click()");
+  await waitFor("document.querySelector('.accounting-page')?.textContent.includes('Fixture ledger entry')");
+  assert.equal(await evaluate("requests.filter(r=>r.url.startsWith('/api/accounting/ledger')).length"), 0);
+  await evaluate("clock += 60000; [...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Inventory')).click()");
+  await waitFor("requests.some(r=>r.url==='/api/inventory')");
+  assert.equal(await evaluate("document.querySelector('.inventory-page').textContent.includes('Fixture Box')"), true);
+  assert.equal(await count("/api/inventory"), 1);
+  console.log('PASS Phase 2: fresh navigation reuses data; stale navigation revalidates');
+
   await evaluate("mount('none'); history.replaceState({},'', '/admin'); holdFunds=true; fundsResponses=[]; mount('root')");
   await waitFor("fundsResponses.length===1");
-  await evaluate("window.dispatchEvent(new Event('admin-auth-lost'))");
+  await evaluate("sessionScope='session-two'; window.dispatchEvent(new Event('focus'))");
+  await waitFor("fundsResponses.length===2");
+  assert.equal(await evaluate("requests.filter(r=>r.url==='/api/funds/summary').at(-2).signal.aborted"), true);
+  await evaluate("fundsResponses[0]('999'); fundsResponses[1]('725'); holdFunds=false");
+  await waitFor("document.body.innerText.includes('$725.00')");
+  assert.equal(await evaluate("document.body.innerText.includes('$999.00')"), false);
+  await evaluate("click('Sign Out')");
+  await waitFor("location.pathname==='/admin/login' && !document.querySelector('.app-shell')");
+  assert.equal(await count("/api/auth/logout"), 1);
+  await evaluate("mount('none')"); await pause(50);
+  await evaluate("history.replaceState({},'', '/admin'); holdFunds=true; fundsResponses=[]; mount('root')");
+  await waitFor("fundsResponses.length===1");
+  await evaluate("rejectActiveVisit=true; changed('shows')");
   await waitFor("location.pathname==='/admin/login' && !document.querySelector('.app-shell')");
   assert.equal(await evaluate("requests.filter(r=>r.url==='/api/funds/summary').at(-1).signal.aborted"), true);
   await evaluate("fundsResponses[0]('999')");
   assert.equal(await evaluate("document.body.innerText.includes('$999.00')"), false);
-  console.log('PASS Phase 1: late private responses do not restore Admin after auth loss');
+  console.log('PASS Phase 2: session replacement, logout and 401 isolate pending private data');
   console.log(JSON.stringify({result:"PASS", fixtures:output, databaseAccess:false}));
 } finally {
   socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve));

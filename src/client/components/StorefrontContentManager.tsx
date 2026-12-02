@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useState, type FormEvent } from "react";
 import { adminFetch } from "../adminFetch";
 import { ANNOUNCEMENT_TYPES, CONTENT_DESTINATIONS, contentDestinationPath, validateContent, type ContentKind, type StorefrontContent, type StorefrontAnnouncement, type StorefrontNewsPost } from "../../shared/storefrontContent";
-import type { AdminPublicListingItem } from "../../shared/publicInventory";
 import { AnnouncementCard, NewsArticle } from "../public/StorefrontSections";
 import "../public/PublicTheme.css";
 import "../public/StorefrontRetail.css";
@@ -19,36 +20,30 @@ function localDate(value: unknown) {
 }
 
 export default function StorefrontContentManager({ kind }: { kind: ContentKind }) {
-  const [content, setContent] = useState<StorefrontContent>({ categories: [], news: [], announcements: [] });
-  const [products, setProducts] = useState<AdminPublicListingItem[]>([]);
+  const client = useQueryClient();
+  const editorial = useQuery(adminQuery.editorial<StorefrontContent>());
+  const listings = useQuery({ ...adminQuery.listings(), enabled: kind === "categories" });
+  const content = editorial.data ?? { categories: [], news: [], announcements: [] };
+  const products = listings.data ?? [];
+  const loading = editorial.isPending || (kind === "categories" && listings.isPending);
+  const readError = editorial.error?.message ?? (kind === "categories" ? listings.error?.message : undefined);
   const [draft, setDraft] = useState(() => initialDraft(kind));
   const [id, setId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
   const [productSearch, setProductSearch] = useState("");
-  useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError(null);
-    void Promise.all([adminFetch("/api/site/content", { signal: controller.signal }), adminFetch("/api/products/public-listings", { signal: controller.signal })])
-      .then(async ([contentResponse, productsResponse]) => {
-        if (!contentResponse.ok || !productsResponse.ok) throw new Error("Storefront content could not be loaded. Check that the storefront migration has been applied in this environment.");
-        const [body, listings] = await Promise.all([contentResponse.json() as Promise<StorefrontContent>, productsResponse.json() as Promise<AdminPublicListingItem[]>]);
-        if (!controller.signal.aborted) { setContent(body); setProducts(listings); }
-      }).catch((cause: unknown) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Content could not be loaded."); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [version]);
 
   const update = (field: string, value: unknown) => { setDraft((current) => ({ ...current, [field]: value })); setMessage(null); };
   const text = (field: string) => String(draft[field] ?? "");
   const label = kind === "categories" ? "Categories" : kind === "news" ? "News & Updates" : "Announcements";
   const selectedIds = (draft.productIds ?? []) as number[];
+  const editorialKey = adminQuery.editorial().queryKey;
   const validated = validateContent(kind, draft);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     if (typeof validated === "string") { setError(validated); return; }
     setBusy(true); setError(null); setMessage(null);
     try {
@@ -57,7 +52,7 @@ export default function StorefrontContentManager({ kind }: { kind: ContentKind }
       });
       const body = await response.json() as { error?: string };
       if (!response.ok) throw new Error(body.error ?? "Content could not be saved.");
-      setDraft(initialDraft(kind)); setId(null); setVersion((value) => value + 1); setMessage("Saved. Published content follows its schedule and destination visibility.");
+      setDraft(initialDraft(kind)); setId(null); void client.invalidateQueries({ queryKey: editorialKey, exact: true }); setMessage("Saved. Published content follows its schedule and destination visibility.");
       // Editorial changes do not affect stock, costs, or business position.
       window.dispatchEvent(new Event("storefront-content-changed"));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Content could not be saved."); }
@@ -70,7 +65,7 @@ export default function StorefrontContentManager({ kind }: { kind: ContentKind }
     try {
       const response = await adminFetch(`/api/site/content/${kind}/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error("Content could not be deleted.");
-      setDraft(initialDraft(kind)); setId(null); setVersion((value) => value + 1); setMessage("Deleted.");
+      setDraft(initialDraft(kind)); setId(null); void client.invalidateQueries({ queryKey: editorialKey, exact: true }); setMessage("Deleted.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Deletion failed."); }
     finally { setBusy(false); }
   }
@@ -84,6 +79,10 @@ export default function StorefrontContentManager({ kind }: { kind: ContentKind }
 
   return <section className="panel site-manager-section">
     <header><h3>{label}</h3><p>{kind === "categories" ? "Customer navigation only. Set order, visibility, and product assignments without changing inventory." : kind === "announcements" ? "Drafts and future schedules stay private. Order 0 leads What's New; other items appear newest first, with lower order breaking date ties." : "Plain-text editorial content. Drafts and future schedules stay private."}</p></header>
+    {readError && <p role="alert">{readError} <button type="button" className="secondary-button" onClick={() => {
+      if (editorial.error) void editorial.refetch();
+      if (kind === "categories" && listings.error) void listings.refetch();
+    }}>Retry</button></p>}{editorial.isFetching && editorial.data && <p role="status">Refreshing content...</p>}
     {error && <p className="site-manager-notice is-error" role="alert">{error}</p>}{message && <p className="site-manager-notice is-success" role="status">{message}</p>}
     {loading ? <p role="status">Loading content…</p> : <div className="storefront-editor-layout">
       <aside className="storefront-editor-list" aria-label={`${label} records`}>

@@ -1,6 +1,9 @@
+import { setConfirmedAdminData } from "../queries/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import OrderWhatIfPage from "./OrderWhatIfPage";
 import { adminFetch } from "../adminFetch";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { simulateFifoConsumption } from "../../shared/fifoSimulation";
 
@@ -20,9 +23,19 @@ export default function WhatIfPage() {
  return <><nav className="what-if-tabs" aria-label="What-If scenario type">{(["Sales", "Orders"] as const).map(value => <button key={value} type="button" className="secondary-button" aria-pressed={section === value} onClick={() => setSection(value)}>{value}</button>)}</nav>{section === "Orders" ? <OrderWhatIfPage /> : <SalesWhatIfPage />}</>;
 }
 function SalesWhatIfPage(){
- const[scenarios,setScenarios]=useState<Scenario[]>([]),[workspace,setWorkspace]=useState<Workspace|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState<string|null>(null);
- async function load(){try{setLoading(true);setError(null);const r=await adminFetch("/api/what-if-scenarios");if(!r.ok)throw new Error(await apiError(r,"Scenarios could not be loaded."));setScenarios(await r.json())}catch(e){setError(e instanceof Error?e.message:"Scenarios could not be loaded.")}finally{setLoading(false)}}
- useEffect(()=>{const t=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(t)},[]);
+ const client = useQueryClient();
+ const list = adminQuery.scenarios<Scenario[]>("sales");
+ const query = useQuery(list);
+ const scenarios = query.data ?? [];
+ const loading = query.isPending;
+ const [workspace, setWorkspace] = useState<Workspace | null>(null);
+ const [actionError, setError] = useState<string | null>(null);
+ const error = actionError ?? query.error?.message;
+ const load = () => query.refetch();
+ function setScenarios(update: (current: Scenario[]) => Scenario[]) {
+
+   setConfirmedAdminData(client, list.queryKey, current => update(current ?? []));
+ }
  async function remove(s:Scenario){if(!window.confirm(`Delete “${s.name}”? This deletes only the hypothetical scenario.`))return;try{const r=await adminFetch(`/api/what-if-scenarios/${s.id}`,{method:"DELETE"});if(!r.ok)throw new Error(await apiError(r,"Scenario could not be deleted."));setScenarios(c=>c.filter(x=>x.id!==s.id))}catch(e){setError(e instanceof Error?e.message:"Scenario could not be deleted.")}}
  return <div className="what-if-page">
   <header className="what-if-header"><div><span className="what-if-badge">Sandboxed analysis</span><h2>What-If</h2><p>Save hypothetical scenarios without changing inventory, funds, orders, Shows, sales, or accounting records.</p></div><button type="button" className="primary-button" onClick={()=>setWorkspace(blank())}>+ New What-If</button></header>
@@ -35,18 +48,29 @@ function SalesWhatIfPage(){
 }
 
 function WorkspaceModal({scenario,onClose,onSaved,onDeleted}:{scenario:Workspace;onClose:()=>void;onSaved:(s:Scenario)=>void;onDeleted:(id:number)=>void}){
- const[name,setName]=useState(scenario.name),[lines,setLines]=useState<DraftLine[]>(scenario.lines.map(l=>({productId:l.productId,quantity:l.quantity,unitSalePrice:String(l.unitSalePrice)}))),[inventory,setInventory]=useState<Inventory[]>([]),[loading,setLoading]=useState(true),[picker,setPicker]=useState(false),[pick,setPick]=useState(""),[saving,setSaving]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
- useEffect(()=>{let cancel=false;(async()=>{try{const r=await adminFetch("/api/what-if-scenarios/inventory");if(!r.ok)throw new Error(await apiError(r,"Inventory could not be loaded."));const data=await r.json() as Inventory[];if(cancel)return;setInventory(data);setLines(c=>c.map(l=>({...l,quantity:Math.min(l.quantity,data.find(x=>x.productId===l.productId)?.availableQuantity??0)})));if(scenario.lines.some(l=>l.quantity>(data.find(x=>x.productId===l.productId)?.availableQuantity??0)))setNotice("Saved quantities were reduced to current available inventory.")}catch(e){if(!cancel)setError(e instanceof Error?e.message:"Inventory could not be loaded.")}finally{if(!cancel)setLoading(false)}})();return()=>{cancel=true}},[scenario.lines]);
+ const[name,setName]=useState(scenario.name),[lines,setLines]=useState<DraftLine[]>(scenario.lines.map(l=>({productId:l.productId,quantity:l.quantity,unitSalePrice:String(l.unitSalePrice)}))),[picker,setPicker]=useState(false),[pick,setPick]=useState(""),[saving,setSaving]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
+ const stock = useQuery(adminQuery.simulationStock<Inventory[]>());
+ const inventory = stock.data ?? [];
+ const loading = stock.isPending;
+ const initialized = useRef(false);
+ useEffect(() => {
+   if (!stock.data || initialized.current) return;
+   initialized.current = true;
+   const limits = new Map(stock.data.map(item => [item.productId, item.availableQuantity]));
+   setLines(current => current.map(line => ({ ...line, quantity: Math.min(line.quantity, limits.get(line.productId) ?? 0) })));
+   if (scenario.lines.some(line => line.quantity > (limits.get(line.productId) ?? 0))) setNotice("Saved quantities were reduced to current available inventory.");
+ }, [stock.data, scenario.lines]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!saving)onClose()};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[onClose,saving]);
  const available=inventory.filter(i=>i.availableQuantity>0&&!lines.some(l=>l.productId===i.productId));
  const rows=useMemo(()=>lines.map(line=>{const item=inventory.find(i=>i.productId===line.productId);if(!item)return{line,item:null,revenue:0,cogs:0,profit:0,margin:0,remaining:0};const sim=simulateFifoConsumption(item.batches.map(b=>({...b,orderDate:new Date(b.orderDate)})),line.quantity),revenue=Math.round(line.quantity*Number(line.unitSalePrice||0)*100)/100,cogs=Number(sim.cogs),profit=Math.round((revenue-cogs)*100)/100;return{line,item,revenue,cogs,profit,margin:revenue?profit/revenue:0,remaining:item.availableQuantity-line.quantity}}),[lines,inventory]);
  const totals=rows.reduce((t,r)=>({units:t.units+r.line.quantity,revenue:t.revenue+r.revenue,cogs:t.cogs+r.cogs,profit:t.profit+r.profit}),{units:0,revenue:0,cogs:0,profit:0}),inventoryCost=inventory.reduce((n,i)=>n+i.inventoryCost,0);
  function quantity(id:number,n:number){const max=inventory.find(i=>i.productId===id)?.availableQuantity??0,set=Math.max(0,Math.min(max,Number.isFinite(n)?Math.trunc(n):0));setLines(c=>c.map(l=>l.productId===id?{...l,quantity:set}:l))}
  function add(){const item=inventory.find(i=>i.productId===Number(pick));if(!item)return;setLines(c=>[...c,{productId:item.productId,quantity:1,unitSalePrice:String(item.expectedSalePrice??0)}]);setPick("");setPicker(false)}
- async function save(e:FormEvent){e.preventDefault();if(!name.trim()){setError("Enter a scenario name.");return}if(lines.some(l=>l.unitSalePrice.trim()===""||!Number.isFinite(Number(l.unitSalePrice))||Number(l.unitSalePrice)<0)){setError("Every product needs a valid hypothetical price.");return}try{setSaving(true);setError(null);const r=await adminFetch(scenario.id===null?"/api/what-if-scenarios":`/api/what-if-scenarios/${scenario.id}`,{method:scenario.id===null?"POST":"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),lines:lines.map(l=>({...l,unitSalePrice:Number(l.unitSalePrice)}))})});if(!r.ok)throw new Error(await apiError(r,"Scenario could not be saved."));onSaved(await r.json())}catch(e){setError(e instanceof Error?e.message:"Scenario could not be saved.")}finally{setSaving(false)}}
+ async function save(e:FormEvent){e.preventDefault();if(saving || loading)return;if(!name.trim()){setError("Enter a scenario name.");return}if(lines.some(l=>l.unitSalePrice.trim()===""||!Number.isFinite(Number(l.unitSalePrice))||Number(l.unitSalePrice)<0)){setError("Every product needs a valid hypothetical price.");return}try{setSaving(true);setError(null);const r=await adminFetch(scenario.id===null?"/api/what-if-scenarios":`/api/what-if-scenarios/${scenario.id}`,{method:scenario.id===null?"POST":"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),lines:lines.map(l=>({...l,unitSalePrice:Number(l.unitSalePrice)}))})});if(!r.ok)throw new Error(await apiError(r,"Scenario could not be saved."));onSaved(await r.json())}catch(e){setError(e instanceof Error?e.message:"Scenario could not be saved.")}finally{setSaving(false)}}
  async function remove(){if(scenario.id===null||!window.confirm(`Delete “${scenario.name}”? This deletes only the scenario.`))return;try{setSaving(true);const r=await adminFetch(`/api/what-if-scenarios/${scenario.id}`,{method:"DELETE"});if(!r.ok)throw new Error(await apiError(r,"Scenario could not be deleted."));onDeleted(scenario.id)}catch(e){setError(e instanceof Error?e.message:"Scenario could not be deleted.");setSaving(false)}}
  return <div className="modal-backdrop what-if-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!saving)onClose()}}><form className="modal-surface what-if-modal" role="dialog" aria-modal="true" onSubmit={save}>
   <header className="what-if-modal-header"><div className="what-if-modal-title"><span>{scenario.id===null?"New hypothetical scenario":"Saved hypothetical scenario"}</span><input value={name} maxLength={100} onChange={e=>setName(e.target.value)} aria-label="Scenario name"/><p>Current Inventory <b>·</b> {scenario.id===null?"Unsaved":"Saved scenario"}</p></div><button type="button" className="what-if-modal-close" onClick={onClose}>×</button></header>
+  {stock.error && <p role="alert">{stock.error.message} <button type="button" onClick={() => void stock.refetch()}>Retry</button></p>}
   <div className="what-if-modal-body"><section className="what-if-modal-workspace"><div className="what-if-workspace-toolbar"><div><h3>Scenario Products</h3><p>Current inventory with simulated FIFO cost.</p></div><button type="button" className="primary-button" disabled={loading||!available.length} onClick={()=>setPicker(true)}>+ Add Product</button></div>
   {picker&&<div className="what-if-product-picker"><select value={pick} onChange={e=>setPick(e.target.value)} autoFocus><option value="">Select an in-stock product</option>{available.map(i=><option key={i.productId} value={i.productId}>{i.productName} · {i.availableQuantity} available</option>)}</select><button type="button" className="primary-button" disabled={!pick} onClick={add}>Add</button><button type="button" className="secondary-button" onClick={()=>setPicker(false)}>Cancel</button></div>}
   {notice&&<div className="what-if-inventory-notice">{notice}</div>}

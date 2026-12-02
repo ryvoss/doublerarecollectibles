@@ -1,3 +1,6 @@
+import { setConfirmedAdminData } from "../queries/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import StorefrontContentManager from "../components/StorefrontContentManager";
 import type { ContentKind } from "../../shared/storefrontContent";
 import { adminFetch } from "../adminFetch";
@@ -67,10 +70,17 @@ const initialConfiguration: PublicSiteConfiguration = {
 };
 
 export default function PublicSiteManagerPage() {
-  const [configuration, setConfiguration] = useState(initialConfiguration);
-  const [draft, setDraft] = useState<PublicSiteSettings>(initialConfiguration.settings);
+  const client = useQueryClient();
+  const site = useQuery(adminQuery.site<PublicSiteConfiguration>());
+  const configuration = site.data ?? initialConfiguration;
+  const baseSettings = useRef<PublicSiteSettings>(configuration.settings);
+  function setConfiguration(data: PublicSiteConfiguration) {
+    const { queryKey } = adminQuery.site<PublicSiteConfiguration>();
+
+    setConfirmedAdminData(client, queryKey, data);
+  }
+  const [draft, setDraft] = useState<PublicSiteSettings>(configuration.settings);
   const [activeTab, setActiveTab] = useState<ManagerTab>("HOME");
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -78,24 +88,12 @@ export default function PublicSiteManagerPage() {
   const [bulkImagesOpen, setBulkImagesOpen] = useState(false);
 
   useEffect(() => {
-    const controller = new AbortController();
-    async function loadConfiguration() {
-      try {
-        setLoading(true);
-        const response = await adminFetch("/api/site", { signal: controller.signal });
-        const body = await response.json().catch(() => null) as PublicSiteConfiguration | { error?: string } | null;
-        if (!response.ok || !body || !("settings" in body)) throw new Error(body && "error" in body ? body.error : "Storefront settings could not be loaded.");
-        setConfiguration(body);
-        setDraft(body.settings);
-      } catch (loadError) {
-        if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Storefront settings could not be loaded.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    }
-    void loadConfiguration();
-    return () => controller.abort();
-  }, []);
+    if (!site.data) return;
+    const previous = baseSettings.current;
+    const latest = site.data.settings;
+    baseSettings.current = latest;
+    setDraft(current => JSON.stringify(current) === JSON.stringify(previous) ? latest : current);
+  }, [site.data]);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(configuration.settings), [configuration.settings, draft]);
 
@@ -118,7 +116,7 @@ export default function PublicSiteManagerPage() {
 
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!dirty) return;
+    if (!dirty || saving) return;
     try {
       setSaving(true); setError(null); setSuccess(null);
       const response = await adminFetch("/api/site/settings", {
@@ -134,7 +132,9 @@ export default function PublicSiteManagerPage() {
 
   const managedKind: ContentKind | null = activeTab === "CATEGORIES" ? "categories" : activeTab === "ANNOUNCEMENTS" ? "announcements" : activeTab === "NEWS" ? "news" : null;
 
-  if (loading) return <div className="site-manager-state">Loading storefront settings...</div>;
+  if (!site.data) return site.error
+    ? <div className="site-manager-state" role="alert">{site.error.message} <button type="button" onClick={() => void site.refetch()}>Retry</button></div>
+    : <div className="site-manager-state" role="status">Loading storefront settings...</div>;
 
   return (
     <div className="site-manager-page">
@@ -147,6 +147,8 @@ export default function PublicSiteManagerPage() {
         {tabs.map((tab) => <button key={tab.id} type="button" className={activeTab === tab.id ? "is-active" : undefined} aria-pressed={activeTab === tab.id} onClick={() => setActiveTab(tab.id)}>{tab.label}</button>)}
       </nav>
 
+      {site.isFetching && <p role="status">Refreshing storefront settings...</p>}
+      {site.error && <p role="alert">{site.error.message} <button type="button" onClick={() => void site.refetch()}>Retry</button></p>}
       {(error || success) && <div className={`site-manager-notice ${error ? "is-error" : "is-success"}`} role={error ? "alert" : "status"}>{error ?? success}</div>}
 
       {managedKind ? <StorefrontContentManager key={managedKind} kind={managedKind} /> : <form onSubmit={(event) => void saveSettings(event)}>
@@ -263,28 +265,27 @@ function BrandingManager({ configuration, draft, setConfiguration, updateSetting
 }
 
 function ShowsManager() {
-  const [shows, setShows] = useState<StorefrontShow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const client = useQueryClient();
+  const siteShows = useQuery(adminQuery.siteShows<StorefrontShow[]>());
+  const [edits, setEdits] = useState<Record<number, Partial<StorefrontShow>>>({});
+  const shows = (siteShows.data ?? []).map(show => ({ ...show, ...edits[show.id] }));
+  const loading = siteShows.isPending;
   const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void adminFetch("/api/site/shows", { signal: controller.signal }).then(async (response) => {
-      const body = await response.json().catch(() => null) as StorefrontShow[] | { error?: string } | null;
-      if (!response.ok || !Array.isArray(body)) throw new Error(body && !Array.isArray(body) ? body.error : "Shows could not be loaded.");
-      setShows(body);
-    }).catch((error: unknown) => { if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Shows could not be loaded."); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, []);
 
-  function updateShow(id: number, update: Partial<StorefrontShow>) { setShows((current) => current.map((show) => show.id === id ? { ...show, ...update } : show)); setMessage(null); }
+  function updateShow(id: number, update: Partial<StorefrontShow>) {
+    setEdits(current => ({ ...current, [id]: { ...current[id], ...update } }));
+    setMessage(null);
+  }
   async function saveShow(show: StorefrontShow) {
     const response = await adminFetch(`/api/site/shows/${show.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicVisible: show.publicVisible, venue: show.venue, location: show.location, boothInfo: show.boothInfo, publicNote: show.publicNote }) });
     const body = await response.json().catch(() => null) as { error?: string } | null;
     if (!response.ok) throw new Error(body?.error ?? "Show could not be saved.");
+    void client.invalidateQueries({ queryKey: adminQuery.siteShows().queryKey, exact: true });
     setMessage(`${show.name} storefront details saved.`);
   }
 
   return <ManagerSection title="Shows" description="Choose public shows and add only customer-safe venue details. The nearest upcoming public visit is selected automatically.">
+    {siteShows.error && <p role="alert">{siteShows.error.message} <button type="button" onClick={() => void siteShows.refetch()}>Retry</button></p>}
     {message && <div className="site-manager-notice" role="status">{message}</div>}
     {loading ? <div className="site-manager-state is-wide">Loading shows...</div> : shows.length === 0 ? <div className="site-manager-state is-wide">No shows have been created.</div> : <div className="storefront-show-list is-wide">{shows.map((show) => <article className="storefront-show-card" key={show.id}>
       <header><div><h4>{show.name}</h4><p>{show.nextVisitDate ? `Next visit: ${new Date(show.nextVisitDate).toLocaleDateString()} (${show.nextVisitStatus?.toLowerCase()})` : "No upcoming visit"}</p></div><ToggleField label={show.publicVisible ? "Public" : "Hidden"} checked={show.publicVisible} onChange={(value) => updateShow(show.id, { publicVisible: value })} /></header>

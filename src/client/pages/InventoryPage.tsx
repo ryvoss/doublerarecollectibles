@@ -1,4 +1,7 @@
-import { affectsBusinessResource, notifyBusinessChange } from "../businessRefresh";
+import type { InventorySummaryItem as InventoryItem } from "../queries/adminTypes";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { setConfirmedAdminData, useAdminInvalidation } from "../queries/queryClient";
 import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, stockStatus, validReorderPoint } from "../../shared/inventoryOperations";
 import type { InventoryFilter, InventorySort } from "../../shared/inventoryOperations";
 import "./InventoryPage.css";
@@ -7,32 +10,6 @@ import { controlStyle } from "../components/uiStyles";
 import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import PublicListingManager from "../components/PublicListingManager";
-
-type InventoryItem = {
-  reorderPoint: number;
-  unitCost: number | null;
-  productId: number;
-  itemId: string;
-  productName: string;
-  productType: "SEALED" | "SINGLE";
-  unitsPurchased: number;
-  unitsReceived: number;
-  unitsInbound: number;
-  unitsSold: number;
-  unitsOnHand: number;
-  inventoryValue: number;
-  onHandInventoryValue: number;
-  inboundInventoryValue: number;
-  expectedSalePrice: number;
-  retailValue: number;
-  potentialGrossProfit: number;
-  batchCount: number;
-  packPoolCount: number;
-  unitType: "CASE" | "BOX" | "ITEM";
-  packsPerBox: number | null;
-  packDisplayName: string | null;
-  defaultPackPrice: number | null;
-};
 
 type PackInventoryItem = {
   sourceBoxProductId: number;
@@ -97,79 +74,34 @@ const money = (value: number) => new Intl.NumberFormat("en-US", {
 }).format(value);
 
 export default function InventoryPage() {
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [refresh, setRefresh] = useState(0);
+  const invalidate = useAdminInvalidation();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<InventorySort>(DEFAULT_INVENTORY_SORT);
   const [stockFilter, setStockFilter] = useState<InventoryFilter>(DEFAULT_INVENTORY_FILTER);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<InventoryDetail | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
   const [showPublicListings, setShowPublicListings] = useState(false);
-  const [packInventory, setPackInventory] = useState<PackInventoryItem[]>([]);
   const [breakdown, setBreakdown] = useState<InventoryItem | null>(null);
   const [editingReorder, setEditingReorder] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [inventoryResponse, packResponse] = await Promise.all([
-          adminFetch("/api/inventory", {signal: controller.signal}),
-          adminFetch("/api/pack-pools/inventory", {signal: controller.signal}),
-        ]);
-        if (!inventoryResponse.ok || !packResponse.ok) throw new Error("Inventory could not be loaded.");
-        const [data, packData] = await Promise.all([
-          inventoryResponse.json() as Promise<InventoryItem[]>,
-          packResponse.json() as Promise<PackInventoryItem[]>,
-        ]);
-        if (!controller.signal.aborted) {
-          setItems(data.filter((item) => item.productType === "SEALED"));
-          setPackInventory(packData);
-          setReady(true);
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Inventory could not be loaded.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [refresh]);
-
-  useEffect(() => {
-    if (selectedId === null) return;
-    const controller = new AbortController();
-    async function loadDetail() {
-      setDetailError(null);
-      try {
-        const response = await adminFetch(`/api/inventory/${selectedId}`, {signal: controller.signal});
-        if (!response.ok) throw new Error("Inventory batches could not be loaded.");
-        const data: InventoryDetail = await response.json();
-        if (!controller.signal.aborted) setDetail(data);
-      } catch (error) {
-        if (!controller.signal.aborted) setDetailError(error instanceof Error ? error.message : "Inventory batches could not be loaded.");
-      }
-    }
-    void loadDetail();
-    return () => controller.abort();
-  }, [selectedId, refresh]);
+  const client = useQueryClient();
+  const inventory = useQuery(adminQuery.inventory());
+  const packs = useQuery(adminQuery.packInventory<PackInventoryItem[]>());
+  const batches = useQuery({ ...adminQuery.inventoryDetail<InventoryDetail>(selectedId), enabled: selectedId !== null });
+  const items = (inventory.data ?? []).filter(item => item.productType === "SEALED");
+  const packInventory = packs.data ?? [];
+  const detail = batches.data ?? null;
+  const detailError = batches.error?.message ?? null;
+  const error = inventory.error?.message ?? packs.error?.message;
+  const loading = inventory.isFetching || packs.isFetching;
+  const ready = inventory.data !== undefined && packs.data !== undefined;
+  function refreshInventory() {
+    void inventory.refetch();
+    void packs.refetch();
+    if (selectedId !== null) void batches.refetch();
+  }
 
   const visibleItems = selectInventory(items, stockFilter, sort, search);
-  useEffect(() => {
-    const reload = (event: Event) => {
-      if (affectsBusinessResource(event, "inventory")) setRefresh(value => value + 1);
-    };
-    window.addEventListener("business-data-changed", reload);
-    return () => window.removeEventListener("business-data-changed", reload);
-  }, []);
   // Sum monetary API values in cents; batch accounting remains on the backend.
   const totalValue = (items.reduce((sum, item) => sum + Math.round(item.inventoryValue * 100), 0) +
     packInventory.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0)) / 100;
@@ -185,7 +117,7 @@ export default function InventoryPage() {
         <div><h2>Sealed Inventory</h2><p>Owned inventory is recorded at finalization; only received units are physically available.</p></div>
         <div className="inventory-page-actions">
           <button className="primary-button" type="button" onClick={() => setShowPublicListings(true)}>Manage Public Listings</button>
-          <button className="secondary-button" type="button" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh</button>
+          <button className="secondary-button" type="button" disabled={loading} onClick={refreshInventory}>Refresh</button>
         </div>
       </div>
       {error && <p role="alert">{error}</p>}
@@ -223,7 +155,7 @@ export default function InventoryPage() {
             <Table headings={["Product", "On Hand", "Inbound", "Stock Status", "Unit Cost", "Inventory Value", "Actions"]}>
               {visibleItems.map((item) => <Fragment key={item.productId}><tr className="expandable-row" onClick={(event) => {
                 if ((event.target as HTMLElement).closest("button, a, input, select, summary, details")) return;
-                if (selectedId !== item.productId) { setDetail(null); setDetailError(null); setSelectedId(item.productId); }
+                if (selectedId !== item.productId) { setSelectedId(item.productId); }
                 else setSelectedId(null);
               }} style={{background: selectedId === item.productId ? "#202025" : undefined}}>
                 <Cell label="Product"><strong>{item.productName}</strong><small className="inventory-item-id">{item.itemId}</small></Cell>
@@ -235,7 +167,7 @@ export default function InventoryPage() {
                 <Cell label="Inventory Value">{money(item.inventoryValue)}</Cell>
                 <Cell label="Actions"><details className="inventory-row-actions"><summary aria-label={`Actions for ${item.productName}`}>&hellip;</summary><div>
                   <button type="button" aria-expanded={selectedId === item.productId} aria-controls={`inventory-batches-${item.productId}`} onClick={() => {
-                    setDetail(null); setDetailError(null); setSelectedId(selectedId === item.productId ? null : item.productId);
+                    setSelectedId(selectedId === item.productId ? null : item.productId);
                   }}>{selectedId === item.productId ? "Hide batches" : `View batches (${item.batchCount})`}</button>
                   <button type="button" onClick={() => setEditingReorder(item.productId)}>Edit reorder point</button>
                   {item.unitType === "BOX" && <button type="button" disabled={item.unitsOnHand <= 0} onClick={() => { setMessage(null); setBreakdown(item); }}>Break Down</button>}
@@ -243,9 +175,13 @@ export default function InventoryPage() {
               </tr>
               {editingReorder === item.productId && <tr className="inventory-detail-row"><td colSpan={7}>
                 <ReorderPointEditor key={item.productId} item={item} onClose={() => setEditingReorder(null)} onSaved={(reorderPoint) => {
-                  setItems(current => current.map(product => product.productId === item.productId ? { ...product, reorderPoint } : product));
+                  const { queryKey } = adminQuery.inventory();
+
+                  setConfirmedAdminData(client, queryKey, current => current?.map(product =>
+                    product.productId === item.productId ? { ...product, reorderPoint } : product
+                  ));
                   setEditingReorder(null); setMessage(`Reorder point saved for ${item.productName}.`);
-                  notifyBusinessChange("recommendations");
+                  invalidate("recommendations");
                 }} />
               </td></tr>}
               {selectedId === item.productId && <tr className="inventory-detail-row">
@@ -254,7 +190,7 @@ export default function InventoryPage() {
                     className="inventory-batch-section">
                     <h4 style={{margin: "0 0 6px", color: "#e5e5e7"}}>{item.productName} — Purchase Batches</h4>
                     <p style={{margin: "0 0 16px", color: "#898a91", fontSize: "12px"}}>Oldest purchase first (FIFO). Each batch keeps its own historical cost.</p>
-                    {detailError && <p role="alert">{detailError} <button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
+                    {detailError && <p role="alert">{detailError} <button type="button" className="secondary-button" onClick={() => void batches.refetch()}>Retry</button></p>}
                     {!detail || detail.product.id !== item.productId ?
                       (!detailError && <p role="status">Loading batches...</p>) : detail.batches.length === 0 ?
                       <p>No inventory batches yet.</p> :
@@ -297,8 +233,7 @@ export default function InventoryPage() {
         setBreakdown(null);
         setMessage(text);
         setSelectedId(null);
-        setRefresh((value) => value + 1);
-        window.dispatchEvent(new Event("business-data-changed"));
+        invalidate("inventory", "position", "recommendations");
       }} />}
     </div>
   );

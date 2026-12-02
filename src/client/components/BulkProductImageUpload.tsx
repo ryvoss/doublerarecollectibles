@@ -1,3 +1,6 @@
+import { setConfirmedAdminData } from "../queries/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import { adminFetch } from "../adminFetch";
 import ProductImage from "./ProductImage";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
@@ -60,28 +63,18 @@ const matchLabels: Record<BatchImage["matchStatus"], string> = {
 export default function BulkProductImageUpload({ onClose, onUploaded }: { onClose: () => void; onUploaded?: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrls = useRef(new Set<string>());
-  const [products, setProducts] = useState<AdminPublicListingItem[]>([]);
+  const client = useQueryClient();
+  const listing = adminQuery.listings();
+  const query = useQuery(listing);
+  const products = query.data ?? [];
+  const loadingProducts = query.isPending;
   const [files, setFiles] = useState<BatchImage[]>([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [filter, setFilter] = useState<ViewFilter>("ALL");
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [replacementAcknowledged, setReplacementAcknowledged] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void adminFetch("/api/products/public-listings", { signal: controller.signal })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null) as AdminPublicListingItem[] | { error?: string } | null;
-        if (!response.ok || !Array.isArray(body)) throw new Error(body && !Array.isArray(body) ? body.error : "Products could not be loaded.");
-        setProducts(body);
-      })
-      .catch((loadError: unknown) => { if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Products could not be loaded."); })
-      .finally(() => { if (!controller.signal.aborted) setLoadingProducts(false); });
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => () => { previewUrls.current.forEach((url) => URL.revokeObjectURL(url)); }, []);
 
@@ -195,11 +188,17 @@ export default function BulkProductImageUpload({ onClose, onUploaded }: { onClos
         });
         const body = await response.json().catch(() => null) as { imageUrl?: string; error?: string } | null;
         if (!response.ok || !body?.imageUrl) throw new Error(body?.error ?? "The image could not be uploaded.");
-        setProducts((current) => current.map((product) => product.id === entry.productId ? { ...product, imageUrl: body.imageUrl ?? product.imageUrl } : product));
+
+        setConfirmedAdminData(client, listing.queryKey, current => current?.map(product =>
+          product.id === entry.productId ? { ...product, imageUrl: body.imageUrl ?? product.imageUrl } : product
+        ));
         setFiles((current) => current.map((candidate) => candidate.id === entry.id ? { ...candidate, uploadState: "SUCCESS", uploadError: null } : candidate));
       });
       results.filter((result) => !result.ok).forEach((result) => setFiles((current) => current.map((entry) => entry.id === result.item.id ? { ...entry, uploadState: "FAILED", uploadError: result.error } : entry)));
-      if (results.some((result) => result.ok)) onUploaded?.();
+      if (results.some(result => result.ok)) {
+        void client.invalidateQueries({ queryKey: adminQuery.products().queryKey, exact: true });
+        onUploaded?.();
+      }
       setConfirming(false);
     } finally { setBusy(false); }
   }
@@ -211,6 +210,7 @@ export default function BulkProductImageUpload({ onClose, onUploaded }: { onClos
   return <div className="modal-backdrop bulk-image-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <section className="modal-surface bulk-image-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-image-title">
       <header className="bulk-image-header"><div><span>Storefront products</span><h2 id="bulk-image-title">Bulk Upload Images</h2><p>Review filename matches before any image is uploaded.</p></div><button type="button" aria-label="Close bulk image upload" disabled={busy} onClick={onClose}>&times;</button></header>
+      {query.error && <p role="alert">{query.error.message} <button type="button" onClick={() => void query.refetch()}>Retry</button></p>}
       <div className={`bulk-image-dropzone${dragging ? " is-dragging" : ""}`} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={handleDrop}>
         <input ref={inputRef} type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" onChange={handlePicker} />
         <strong>Drop product images here</strong><span>JPEG, PNG, or WebP · up to 8 MB each · {MAX_BATCH_FILES} files per batch</span><button className="secondary-button" type="button" disabled={loadingProducts || busy} onClick={() => inputRef.current?.click()}>Choose Images</button>

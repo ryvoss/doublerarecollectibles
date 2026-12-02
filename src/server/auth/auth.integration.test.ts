@@ -297,6 +297,10 @@ test("ADMIN login grants access and CSRF-protected logout invalidates the sessio
   const loginResponse = await login(agent);
   assert.equal(loginResponse.body.authenticated, true);
   assert.equal(loginResponse.body.user.role, "ADMIN");
+  assert.match(loginResponse.body.cacheScope, /^[a-f\d-]{36}$/);
+  const currentSession = await agent.get("/api/auth/session").expect(200);
+  assert.equal(currentSession.body.cacheScope, loginResponse.body.cacheScope);
+  assert.match(currentSession.headers["cache-control"], /no-store/);
   const cookies = loginResponse.headers["set-cookie"] as unknown as string[];
   assert.ok(cookies.some((cookie) => cookie.startsWith("drc_session=")));
   assert.ok(cookies.some((cookie) => cookie.includes("HttpOnly")));
@@ -309,6 +313,8 @@ test("ADMIN login grants access and CSRF-protected logout invalidates the sessio
   await agent.post("/api/products").set("Origin", testOrigin).set("X-CSRF-Token", token).send({}).expect(401);
   assert.equal(productMutationCount, beforeCount);
   assert.equal((await agent.get("/api/auth/session").expect(200)).body.authenticated, false);
+  const nextLogin = await login(agent);
+  assert.notEqual(nextLogin.body.cacheScope, loginResponse.body.cacheScope);
 });
 
 test("security headers are present on public responses", async () => {

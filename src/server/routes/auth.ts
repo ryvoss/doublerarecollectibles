@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import rateLimit from "express-rate-limit";
 import { sessionCookieClearOptions, sessionCookieName } from "../auth/config";
 import type { AdminIdentity, AdminPassport } from "../auth/passportFactory";
@@ -43,6 +44,8 @@ export function createAuthRouter({
           if (regenerateError) return next(regenerateError);
           req.logIn(user, (loginError) => {
             if (loginError) return next(loginError);
+            // Public cache scope marker, independent of the session ID or CSRF secret.
+            req.session.adminCacheScope = randomUUID();
             req.session.save(async (saveError) => {
               if (saveError) return next(saveError);
               if (onSuccessfulLogin) {
@@ -53,6 +56,7 @@ export function createAuthRouter({
               return res.json({
                 authenticated: true,
                 user: { id: user.id, username: user.username, role: user.role },
+                cacheScope: req.session.adminCacheScope,
               });
             });
           });
@@ -68,6 +72,7 @@ export function createAuthRouter({
     return res.json({
       authenticated: true,
       user: { id: req.user.id, username: req.user.username, role: req.user.role },
+      cacheScope: req.session.adminCacheScope,
     });
   });
 

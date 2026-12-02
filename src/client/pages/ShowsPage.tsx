@@ -1,7 +1,10 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminKey, adminQuery } from "../queries/adminQueries";
+import { useAdminInvalidation } from "../queries/queryClient";
 import { adminFetch } from "../adminFetch";
 import ShowSaleActions from "../components/ShowSaleActions";
 import { controlStyle } from "../components/uiStyles";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 type Visit = {id: number; visitDate: string; status: string; finalizedAt: string | null; notes: string | null};
@@ -36,10 +39,12 @@ type VisitPerformance = {sealed: {
 const money = (value: string | number) => new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"}).format(Number(value));
 
 export default function ShowsPage() {
-  const [shows, setShows] = useState<Show[]>([]);
-  const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const invalidate = useAdminInvalidation();
+  const client = useQueryClient();
+  const list = useQuery(adminQuery.shows<Show[]>());
+  const shows = list.data ?? [];
+  const loading = list.isFetching;
+  const error = list.error?.message;
   const [search, setSearch] = useState("");
   const [form, setForm] = useState<"new" | Show | null>(null);
   const [editingShow, setEditingShow] = useState(false);
@@ -49,25 +54,6 @@ export default function ShowsPage() {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [selectedVisit, setSelectedVisit] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      setLoading(true); setError(null);
-      try {
-        const response = await adminFetch("/api/shows", {signal: controller.signal});
-        if (!response.ok) throw new Error("Shows could not be loaded.");
-        const data: Show[] = await response.json();
-        if (!controller.signal.aborted) setShows(data);
-      } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Shows could not be loaded.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [refresh]);
 
   function openForm(value: "new" | Show, editShow = false, visit?: Visit) {
     setForm(value); setEditingShow(editShow); setEditingVisit(visit); setMessage(null); setActionError(null);
@@ -79,7 +65,9 @@ export default function ShowsPage() {
       const response = await adminFetch(`/api/shows/${path}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error ?? "Could not update show or visit.");
-      setMessage(message); setRefresh((value) => value + 1);
+      setMessage(message);
+      if (path.endsWith("/finalize")) invalidate("shows", "showPacks", "inventory", "funds", "accounting", "position", "reports");
+      else invalidate("shows");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not update show or visit.");
     } finally {setWorking(false);}
@@ -90,7 +78,7 @@ export default function ShowsPage() {
     <div className="page-heading">
       <div><h2>Show History</h2><p>Review recurring shows and past visits. Run active visits from Command Center.</p></div>
       <div style={{display: "flex", gap: "10px"}}>
-        <button type="button" style={controlStyle} disabled={loading || form !== null} onClick={() => setRefresh((value) => value + 1)}>Refresh</button>
+        <button type="button" style={controlStyle} disabled={loading || form !== null} onClick={() => void client.invalidateQueries({ queryKey: adminKey.resource("shows") })}>Refresh</button>
         <button type="button" className="primary-button" disabled={form !== null || working} onClick={() => openForm("new")}>Add Show</button>
       </div>
     </div>
@@ -100,10 +88,12 @@ export default function ShowsPage() {
       editShow={editingShow} visit={editingVisit}
       onCancel={() => setForm(null)} onSaved={(id) => {
         setExpandedId(id); setForm(null); setMessage("Changes saved.");
-        setRefresh((value) => value + 1);
+        invalidate("shows", "reports");
       }} />}
     <input aria-label="Search shows" placeholder="Search shows" style={{...controlStyle, marginBottom: "16px"}} value={search} onChange={(event) => setSearch(event.target.value)} />
-    {loading ? <p role="status">Loading shows...</p> : error ? <p role="alert">{error}</p> : visibleShows.length === 0 ? <p>No shows match. Add a show to get started.</p> :
+    {loading && <p role="status">{list.data ? "Refreshing shows..." : "Loading shows..."}</p>}
+    {error && <p role="alert">{error}</p>}
+    {list.data && (visibleShows.length === 0 ? <p>No shows match. Add a show to get started.</p> :
       visibleShows.map((show) => <section key={show.id} className="panel show-history-card">
         <div className="panel-header" style={{position: "relative"}}>
           <button type="button" className="show-expand-toggle"
@@ -138,7 +128,7 @@ export default function ShowsPage() {
             {selectedVisit === visit.id && <VisitSales key={visit.id} visitId={visit.id} />}
           </article>)}
         </div>}
-      </section>)}
+      </section>))}
   </div>;
 }
 
@@ -150,23 +140,9 @@ type ShowPerformance = {
 };
 
 function ShowSummary({showId}: {showId: number}) {
-  const [data, setData] = useState<ShowPerformance | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const response = await adminFetch(`/api/shows/${showId}/performance`, {signal: controller.signal});
-        if (!response.ok) throw new Error("Summary unavailable");
-        const result: ShowPerformance = await response.json();
-        if (!controller.signal.aborted) setData(result);
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [showId]);
+  const query = useQuery(adminQuery.showPerformance<ShowPerformance>(showId));
+  const data = query.data;
+  const error = query.error;
 
   // Pointer events pass through to the full-row expand button.
   return <div style={{position: "relative", pointerEvents: "none", flexBasis: "100%", borderTop: "1px solid #303137", paddingTop: "10px"}}>
@@ -243,38 +219,18 @@ function ShowForm({show, editShow, visit, onCancel, onSaved}: {show?: Show; edit
 }
 
 function VisitSales({visitId}: {visitId: number}) {
-  const [data, setData] = useState<{detail: VisitDetail; performance: VisitPerformance} | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const refresh = () => setRetry(value => value + 1);
-    window.addEventListener("business-data-changed", refresh);
-    return () => window.removeEventListener("business-data-changed", refresh);
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      setData(null); setError(null);
-      try {
-        const [detailResponse, performanceResponse] = await Promise.all([
-          adminFetch(`/api/shows/visits/${visitId}`, {signal: controller.signal}),
-          adminFetch(`/api/shows/visits/${visitId}/performance`, {signal: controller.signal}),
-        ]);
-        if (!detailResponse.ok || !performanceResponse.ok) throw new Error("Visit sales could not be loaded.");
-        const [detail, performance] = await Promise.all([detailResponse.json(), performanceResponse.json()]);
-        if (!controller.signal.aborted) setData({detail, performance});
-      } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Visit sales could not be loaded.");
-      }
-    }
-    void load(); return () => controller.abort();
-  }, [visitId, retry]);
+  const visit = useQuery(adminQuery.visit<VisitDetail>(visitId));
+  const report = useQuery(adminQuery.visitPerformance<VisitPerformance>(visitId));
+  const data = visit.data && report.data ? { detail: visit.data, performance: report.data } : null;
+  const error = visit.error?.message ?? report.error?.message;
+  const retry = () => { void visit.refetch(); void report.refetch(); };
 
-  if (error) return <div role="alert">{error} <button type="button" style={controlStyle} onClick={() => setRetry((value) => value + 1)}>Retry</button></div>;
-  if (!data) return <p role="status">Loading sealed sales...</p>;
+  if (!data) return error ? <div role="alert">{error} <button type="button" style={controlStyle} onClick={retry}>Retry</button></div> : <p role="status">Loading sealed sales...</p>;
   const sealed = data.performance.sealed;
   const pack = data.performance.pack;
   return <section id={`visit-${visitId}`} style={{marginTop: "20px"}} aria-label="Visit sealed performance">
+    {(visit.isFetching || report.isFetching) && <p role="status">Refreshing visit...</p>}
+    {error && <p role="alert">{error} <button type="button" style={controlStyle} onClick={retry}>Retry</button></p>}
     <div className="metric-grid">
       <Metric label="Sealed Revenue" value={money(sealed.revenue)} /><Metric label="FIFO COGS" value={money(sealed.cogs)} />
       <Metric label="Gross Profit" value={money(sealed.grossProfit)} /><Metric label="Gross Margin" value={new Intl.NumberFormat("en-US", {style: "percent", maximumFractionDigits: 1}).format(sealed.grossMargin)} />

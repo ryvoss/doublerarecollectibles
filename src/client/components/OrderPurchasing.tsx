@@ -1,5 +1,7 @@
-import { affectsBusinessResource, useLatestRead } from "../businessRefresh";
-import { useEffect, useState } from "react";
+import { useAdminInvalidation } from "../queries/queryClient";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useState } from "react";
 import { adminFetch } from "../adminFetch";
 const money = (value: unknown) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
 export type CreditApplication = { supplierCreditId: number; amountApplied: string };
@@ -13,40 +15,9 @@ async function request(path: string, body?: unknown) {
   return data;
 }
 export function useSupplierCredits(enabled: boolean) {
-  const [credits, setCredits] = useState<Credit[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const read = useLatestRead();
-  async function load() {
-    read.current?.abort();
-    const request = new AbortController();
-    read.current = request;
-    setLoading(true);
-    setError("");
-    try {
-      const response = await adminFetch("/api/orders/supplier-credits", { signal: request.signal });
-      if (!response.ok) throw new Error("Supplier credits could not be refreshed.");
-      const data = await response.json() as Credit[];
-      if (!request.signal.aborted) setCredits(data);
-    } catch (cause) {
-      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Supplier credits could not be refreshed.");
-    } finally {
-      if (!request.signal.aborted) setLoading(false);
-    }
-  }
-  useEffect(() => {
-    if (!enabled) return;
-    void load();
-    const refresh = (event: Event) => {
-      if (affectsBusinessResource(event, "credits")) void load();
-    };
-    window.addEventListener("business-data-changed", refresh);
-    return () => {
-      read.current?.abort();
-      window.removeEventListener("business-data-changed", refresh);
-    };
-  }, [enabled]);
-  return { credits, error, loading, retry: load };
+  const query = useQuery({ ...adminQuery.credits<Credit[]>(), enabled });
+  return { credits: query.data ?? [], error: query.error?.message, loading: query.isFetching, retry: () => void query.refetch() };
+
 }
 
 type CreditData = ReturnType<typeof useSupplierCredits>;
@@ -76,10 +47,11 @@ export function OrderAmendmentHistory({ order }: { order: PurchasingOrder }) {
   return <details className="panel purchasing-panel"><summary>Amended ? Original total {money(order.amendments[0].oldOrderTotal)} ? Current inventory cost {money(order.amendments.at(-1)!.newOrderTotal)}</summary>{order.amendments.map(item => <section key={item.id}><h4>{new Date(item.createdAt).toLocaleString()} ? {item.reason}</h4>{item.changes.map(change => <p key={change.orderLineId}>{order.lines.find(line => line.id === change.orderLineId)?.purchasedProduct?.name ?? `Line ${change.orderLineId}`}: canceled {change.oldQuantity - change.newQuantity} ? remaining {change.newQuantity}</p>)}<p>{item.settlementType === "SUPPLIER_CREDIT" ? "Supplier Credit" : "Cash Refund"}: {money(item.settlementAmount)}</p>{item.notes && <p>{item.notes}</p>}</section>)}</details>;
 }
 export function AmendOrderModal({ order, onClose, onSaved }: { order: PurchasingOrder; onClose: () => void; onSaved: () => Promise<void> }) {
+  const invalidate = useAdminInvalidation();
   const [quantities, setQuantities] = useState<Record<number, string>>({}), [reason, setReason] = useState(""), [notes, setNotes] = useState(""), [settlementType, setSettlement] = useState("");
   const [preview, setPreview] = useState<{ token: string; settlementAmount: string; newOrderTotal: string } | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const body = { reason, notes, settlementType, lines: Object.entries(quantities).filter(([, value]) => Number(value) > 0).map(([id, value]) => ({ orderLineId: Number(id), cancelQuantity: Number(value) })) };
-  async function submit() { setBusy(true); setError(""); try { const data = await request(`${order.id}/${preview ? "amendments" : "amendment-preview"}`, { ...body, token: preview?.token }); if (preview) { window.dispatchEvent(new Event("business-data-changed")); await onSaved(); onClose(); } else setPreview(data); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not amend order."); setPreview(null); } finally { setBusy(false); } }
+  async function submit() { setBusy(true); setError(""); try { const data = await request(`${order.id}/${preview ? "amendments" : "amendment-preview"}`, { ...body, token: preview?.token }); if (preview) { invalidate("inventory", "funds", "accounting", "position", "credits", "recommendations"); await onSaved(); onClose(); } else setPreview(data); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not amend order."); setPreview(null); } finally { setBusy(false); } }
   return <div className="modal-backdrop orders-review-backdrop"><div className="modal-surface orders-review-modal" role="dialog" aria-modal="true" aria-labelledby="amend-order-title"><header className="orders-modal-header"><h2 id="amend-order-title">Amend Order</h2><button type="button" disabled={busy} onClick={onClose} aria-label="Close amendment">?</button></header><div className="orders-review-body">
     <p>Cancel unfulfilled purchased units. Received / consumed counts below are sellable units. Settlement releases the canceled share of stored landed cost, including allocated additional costs. Confirm this matches the supplier agreement.</p>
     <fieldset disabled={busy} onChange={() => setPreview(null)}><div className="table-scroll"><table className="orders-table"><thead><tr>{["Product", "Original Purchased", "Received", "Consumed", "Current Fulfillable", "Cancel", "Remaining"].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{order.lines.map(line => { const batch = line.inventoryBatches[0]; const consumed = (batch?.quantitySold ?? 0) + (batch?.quantityConverted ?? 0); const original = order.amendments?.flatMap(item => item.changes).find(item => item.orderLineId === line.id)?.oldQuantity ?? line.quantityPurchased; return <tr key={line.id}><td>{line.purchasedProduct?.name ?? line.id}</td><td>{original}</td><td>{batch?.quantityReceived ?? 0}</td><td>{consumed}</td><td>{line.quantityPurchased}</td><td><input aria-label={`Cancel ${line.purchasedProduct?.name ?? line.id}`} type="number" min="0" max={line.quantityPurchased} step="1" disabled={consumed > 0 || !line.quantityPurchased} value={quantities[line.id] ?? ""} onChange={event => setQuantities({ ...quantities, [line.id]: event.target.value })} /></td><td>{line.quantityPurchased - Number(quantities[line.id] || 0)}</td></tr>; })}</tbody></table></div>

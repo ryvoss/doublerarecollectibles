@@ -1,10 +1,17 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import PublicSite from "./client/public/PublicSite";
 import AdminLoginPage from "./client/pages/AdminLoginPage";
 import {
   ADMIN_AUTH_LOST_EVENT,
   clearAdminCsrfToken,
+  endAdminSession,
 } from "./client/adminFetch";
+
+type AdminSession = { authenticated: boolean; user?: { id: number }; cacheScope?: string };
+
+function sessionIdentity(session: AdminSession) {
+  return session.user ? `${session.user.id}:${session.cacheScope ?? ""}` : undefined;
+}
 
 const AdminApp = lazy(() => import("./App"));
 
@@ -24,6 +31,9 @@ function RootApp() {
   const search = locationPath.includes("?") ? locationPath.slice(locationPath.indexOf("?")) : "";
   const [adminAuth, setAdminAuth] = useState<"checking" | "authenticated" | "unauthenticated">("checking");
   const [adminAuthInvalidated, setAdminAuthInvalidated] = useState(false);
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const identity = useRef<string | undefined>(undefined);
+  const verifiedRedirect = useRef(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const adminPath = pathname === "/admin" || pathname.startsWith("/admin/");
 
@@ -38,6 +48,9 @@ function RootApp() {
 
   useEffect(() => {
     function handleAdminAuthLost() {
+      identity.current = undefined;
+      verifiedRedirect.current = false;
+      setSessionRevision(value => value + 1);
       clearAdminCsrfToken();
       setAdminAuthInvalidated(true);
       setAdminAuth("unauthenticated");
@@ -60,6 +73,10 @@ function RootApp() {
 
   useEffect(() => {
     if (!adminPath || adminAuthInvalidated) return;
+    if (pathname === "/admin" && verifiedRedirect.current) {
+      verifiedRedirect.current = false;
+      return;
+    }
     const controller = new AbortController();
     setAdminAuth("checking");
     setAuthError(null);
@@ -69,12 +86,14 @@ function RootApp() {
       signal: controller.signal,
     }).then(async (response) => {
       if (!response.ok) throw new Error("Admin authentication is unavailable.");
-      return response.json() as Promise<{ authenticated: boolean }>;
+      return response.json() as Promise<AdminSession>;
     }).then((session) => {
       if (controller.signal.aborted) return;
       if (session.authenticated) {
+        identity.current = sessionIdentity(session);
         setAdminAuth("authenticated");
         if (pathname === "/admin/login") {
+          verifiedRedirect.current = true;
           window.history.replaceState({}, "", "/admin");
           setPathname("/admin");
         }
@@ -101,6 +120,40 @@ function RootApp() {
     return () => controller.abort();
   }, [adminAuthInvalidated, adminPath, pathname]);
 
+  // Recheck after returning to an authenticated tab, where a different login
+  // could have replaced the shared cookie. Ordinary page navigation stays local.
+  useEffect(() => {
+    if (!adminPath || adminAuth !== "authenticated") return;
+    const controller = new AbortController();
+    let lastCheck = 0;
+    const checkIdentity = () => {
+      const now = Date.now();
+      if (document.visibilityState !== "visible" || now - lastCheck < 30_000) return;
+      lastCheck = now;
+      void fetch("/api/auth/session", { cache: "no-store", signal: controller.signal })
+        .then(async response => {
+          if (response.status === 401 && !controller.signal.aborted) endAdminSession();
+          if (!response.ok) return;
+          const session = await response.json() as AdminSession;
+          if (controller.signal.aborted) return;
+          if (!session.authenticated) {
+            endAdminSession();
+          } else if (sessionIdentity(session) !== identity.current) {
+            clearAdminCsrfToken();
+            identity.current = sessionIdentity(session);
+            setSessionRevision(value => value + 1);
+          }
+        }).catch(() => { /* Preserve the existing session through a transient network failure. */ });
+    };
+    window.addEventListener("focus", checkIdentity);
+    document.addEventListener("visibilitychange", checkIdentity);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", checkIdentity);
+      document.removeEventListener("visibilitychange", checkIdentity);
+    };
+  }, [adminAuth, adminPath]);
+
   function navigate(nextPath: string) {
     const target = new URL(nextPath, window.location.origin);
     if (target.origin !== window.location.origin) return;
@@ -125,7 +178,10 @@ function RootApp() {
       return (
         <AdminLoginPage
           initialError={authError}
-          onAuthenticated={() => {
+          onAuthenticated={session => {
+            identity.current = sessionIdentity(session);
+            verifiedRedirect.current = true;
+            setSessionRevision(value => value + 1);
             setAdminAuthInvalidated(false);
             setAdminAuth("authenticated");
             window.history.replaceState({}, "", "/admin");
@@ -136,7 +192,7 @@ function RootApp() {
     }
     return (
       <Suspense fallback={<div className="route-loading">Loading Double Rare…</div>}>
-        <AdminApp />
+        <AdminApp key={sessionRevision} />
       </Suspense>
     );
   }

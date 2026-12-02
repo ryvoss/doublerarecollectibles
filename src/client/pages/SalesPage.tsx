@@ -1,4 +1,6 @@
-import { notifyBusinessChange } from "../businessRefresh";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useAdminInvalidation } from "../queries/queryClient";
 import { adminFetch } from "../adminFetch";
 import { controlStyle } from "../components/uiStyles";
 import {
@@ -184,31 +186,7 @@ export default function SalesPage({
   onCancelShowSale,
   onQuickActionClose,
 }: SalesPageProps = {}) {
-  const [sales, setSales] = useState<
-    Sale[]
-  >([]);
-
-  const [products, setProducts] =
-    useState<Product[]>([]);
-
-  const [stock, setStock] = useState<
-    Stock[]
-  >([]);
-
-  const [shows, setShows] = useState<
-    Show[]
-  >([]);
-
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] = useState<
-    string | null
-  >(null);
-
-  const [refresh, setRefresh] =
-    useState(0);
-
+  const invalidate = useAdminInvalidation();
   // If Sales was opened from an Active Show, immediately
   // open the sale form. Normal Sales-page navigation still
   // starts with the form closed.
@@ -252,73 +230,26 @@ export default function SalesPage({
   // LOAD SALES DATA
   // -------------------------------------------------------
 
-  const [historyReady, setHistoryReady] = useState(false);
-  const [optionsReady, setOptionsReady] = useState(false);
-  const [optionsError, setOptionsError] = useState<string | null>(null);
-  const [optionRetry, setOptionRetry] = useState(0);
-
-  useEffect(() => {
-    if (compactSaleWorkflow) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void adminFetch("/api/sales", { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error("Sales could not be refreshed.");
-      const data = await response.json() as Sale[];
-      if (!controller.signal.aborted) {
-        setSales(data);
-        setHistoryReady(true);
-      }
-    }).catch(cause => {
-      if (!controller.signal.aborted) setError(cause.message);
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [compactSaleWorkflow, refresh]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setOptionsError(null);
-    async function get<T>(path: string): Promise<T> {
-      const response = await adminFetch(path, { signal: controller.signal });
-      if (!response.ok) throw new Error("Sale options could not be loaded.");
-      return response.json();
-    }
-    void Promise.all([
-      get<Product[]>("/api/products"),
-      get<Show[]>(compactSaleWorkflow && !embeddedShowSale ? "/api/shows/sale-options" : "/api/shows"),
-    ]).then(([products, shows]) => {
-      if (!controller.signal.aborted) {
-        setProducts(products);
-        setShows(shows);
-        setOptionsReady(true);
-      }
-    }).catch(cause => {
-      if (!controller.signal.aborted) setOptionsError(cause.message);
-    });
-    return () => controller.abort();
-  }, [compactSaleWorkflow, embeddedShowSale, optionRetry]);
-
-  const [stockReady, setStockReady] = useState(false);
-  const [stockError, setStockError] = useState<string | null>(null);
-  const stockRevision = compactSaleWorkflow ? 0 : refresh;
-  useEffect(() => {
-    if (initialStock !== undefined) return;
-    const controller = new AbortController();
-    setStockError(null);
-    void adminFetch("/api/inventory", { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error("Sale stock could not be refreshed.");
-      const data = await response.json() as Stock[];
-      if (!controller.signal.aborted) {
-        setStock(data);
-        setStockReady(true);
-      }
-    }).catch(cause => {
-      if (!controller.signal.aborted) setStockError(cause.message);
-    });
-    return () => controller.abort();
-  }, [initialStock, stockRevision, optionRetry]);
+  const history = useQuery({ ...adminQuery.sales<Sale[]>(), enabled: !compactSaleWorkflow });
+  const sales = history.data ?? [];
+  const loading = history.isFetching;
+  const error = history.error?.message;
+  const historyReady = history.data !== undefined;
+  const catalog = useQuery(adminQuery.products());
+  const showOptions = useQuery(compactSaleWorkflow && !embeddedShowSale ? adminQuery.saleShowOptions<Show[]>() : adminQuery.shows<Show[]>());
+  const inventory = useQuery({ ...adminQuery.inventory(), enabled: initialStock === undefined });
+  const products = catalog.data ?? [];
+  const shows = showOptions.data ?? [];
+  const stock = inventory.data ?? [];
+  const stockReady = inventory.data !== undefined;
+  const optionsReady = catalog.data !== undefined && showOptions.data !== undefined;
+  const optionsError = catalog.error?.message ?? showOptions.error?.message;
+  const stockError = inventory.error?.message;
+  function retryOptions() {
+    if (catalog.error) void catalog.refetch();
+    if (showOptions.error) void showOptions.refetch();
+    if (inventory.error && initialStock === undefined) void inventory.refetch();
+  }
 
   // -------------------------------------------------------
   // PAGE TOTALS / FILTERING
@@ -393,10 +324,7 @@ export default function SalesPage({
 
     setExpandedId(sale.id);
 
-    if (!compactSaleWorkflow) {
-      setRefresh(value => value + 1);
-    }
-    notifyBusinessChange("inventory", "funds", "accounting", "position", "shows", "recommendations");
+    invalidate("sales", "inventory", "funds", "accounting", "position", "recommendations", ...(sale.showVisit ? ["shows"] as const : []));
 
     // The Active Show workflow can use this to refresh its
     // own performance immediately after the sale is recorded.
@@ -439,12 +367,7 @@ export default function SalesPage({
               disabled={
                 loading || adding
               }
-              onClick={() =>
-                setRefresh(
-                  (value) =>
-                    value + 1
-                )
-              }
+              onClick={() => void history.refetch()}
             >
               Refresh
             </button>
@@ -479,7 +402,7 @@ export default function SalesPage({
       )}
 
       {!compactSaleWorkflow && loading && <p role="status">{historyReady ? "Refreshing sales..." : "Loading sales..."}</p>}
-      {error && <button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>Retry sales</button>}
+      {error && <button type="button" className="secondary-button" onClick={() => void history.refetch()}>Retry sales</button>}
       <>
             {!compactSaleWorkflow && (
               <div className="metric-grid sales-metrics">
@@ -541,7 +464,7 @@ export default function SalesPage({
                   >
                     {(optionsError || stockError || initialStockError) && <p role="alert">{optionsError || stockError || initialStockError} <button type="button" className="secondary-button" onClick={() => {
                       if (initialStockError) retryInitialStock?.();
-                      if (optionsError || stockError) setOptionRetry(value => value + 1);
+                      if (optionsError || stockError) retryOptions();
                     }}>Retry</button></p>}
                     {optionsReady && (initialStock !== undefined ? initialStock !== null : stockReady) ? <NewSaleForm
                       products={products}
@@ -917,9 +840,7 @@ export default function SalesPage({
                   )}
                 </section>
                 
-                <ProductProfitability
-                  refresh={refresh}
-                />
+                <ProductProfitability />
               </>
             )}
       </>
@@ -950,6 +871,7 @@ function NewSaleForm({
   onSaved: (sale: Sale) => void;
   modalMode?: boolean;
 }) {
+  const invalidate = useAdminInvalidation();
   const stockByProduct = useMemo(() => new Map(stock.map(item => [item.productId, item.unitsOnHand])), [stock]);
   const available = useMemo(() => products.filter(product =>
     product.type === "SEALED" && product.unitType !== "CASE" && product.active && product.sellable
@@ -1250,6 +1172,7 @@ function NewSaleForm({
           .catch(() => null);
 
       if (!response.ok) {
+        if (response.status === 409) invalidate("inventory", "shows");
         throw new Error(
           body?.error ??
             "Sale could not be saved."

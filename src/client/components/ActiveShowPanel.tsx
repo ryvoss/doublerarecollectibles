@@ -1,10 +1,12 @@
-import { affectsBusinessResource, useLatestRead } from "../businessRefresh";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { setConfirmedAdminData, useAdminInvalidation } from "../queries/queryClient";
 import { adminFetch } from "../adminFetch";
 import ShowSaleActions from "./ShowSaleActions";
 import { inputStyle } from "./uiStyles";
 import {
-  useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -67,15 +69,6 @@ type Show = {
 
 type ActiveVisitResponse = {
   activeVisit: ShowVisit | null;
-};
-
-type FundsSummary = {
-  sealedBalance: string | number;
-  singlesBalance: string | number;
-  singlesCashBalance: string | number;
-  singlesDigitalBalance: string | number;
-  singlesUnallocatedBalance: string | number;
-  totalBusinessFunds: string | number;
 };
 
 type VisitPerformance = {
@@ -367,35 +360,13 @@ async function readApiError(
 // The Dashboard is made from several independent components. Dispatching
 // this event lets those components reload themselves after a Show action
 // changes shared data such as Funds, Sales, Inventory, or Show history.
-function notifyBusinessDataChanged() {
-  window.dispatchEvent(
-    new Event("business-data-changed")
-  );
-}
-
-// ---------------------------------------------------------
-// ACTIVE SHOW PANEL
-// ---------------------------------------------------------
-
 export default function ActiveShowPanel() {
-  const [activeVisit, setActiveVisit] =
-    useState<ShowVisit | null>(null);
-
-
-
-  const [performance, setPerformance] =
-    useState<VisitPerformance | null>(
-      null
-    );
-
-  const [visitDetail, setVisitDetail] =
-    useState<VisitDetail | null>(null);
-
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState<string | null>(null);
+  const invalidate = useAdminInvalidation();
+  const client = useQueryClient();
+  const active = useQuery(adminQuery.activeVisit<ActiveVisitResponse>());
+  const activeVisit = active.data?.activeVisit ?? null;
+  const loading = active.isPending;
+  const [error, setError] = useState<string | null>(null);
 
   const [showStartModal, setShowStartModal] =
     useState(false);
@@ -409,142 +380,12 @@ export default function ActiveShowPanel() {
   const [showReview, setShowReview] =
     useState(false);
 
-  // -------------------------------------------------------
-  // LOAD ACTIVE VISIT
-  // -------------------------------------------------------
-
-  const activeRead = useLatestRead();
-  const workspaceRead = useLatestRead();
-
-  const loadActiveVisit =
-    useCallback(async () => {
-      activeRead.current?.abort();
-      const request = new AbortController();
-      activeRead.current = request;
-      try {
-        setLoading(true);
-        setError(null);
-
-        const response = await adminFetch(
-          "/api/shows/active-visit", { signal: request.signal }
-        );
-
-        if (!response.ok) {
-          throw new Error(
-            await readApiError(
-              response,
-              "Active show visit could not be loaded."
-            )
-          );
-        }
-
-        const data =
-          (await response.json()) as ActiveVisitResponse;
-
-        if (!request.signal.aborted) setActiveVisit(data.activeVisit);
-      } catch (error) {
-        if (request.signal.aborted) return;
-        console.error(
-          "Active show visit loading error:",
-          error
-        );
-
-        setError(
-          error instanceof Error
-            ? error.message
-            : "Active show visit could not be loaded."
-        );
-      } finally {
-        if (!request.signal.aborted) setLoading(false);
-      }
-    }, [activeRead]);
-
-  useEffect(() => {
-    void loadActiveVisit();
-  }, [loadActiveVisit]);
-
-  useEffect(() => {
-    const refresh = (event: Event) => {
-      if (!affectsBusinessResource(event, "shows")) return;
-      void loadActiveVisit();
-      if (activeVisit && showVisitModal) void loadVisitWorkspace(activeVisit.id);
-    };
-    window.addEventListener("business-data-changed", refresh);
-    return () => window.removeEventListener("business-data-changed", refresh);
-  }, [activeVisit, showVisitModal, loadActiveVisit]);
-
-  // -------------------------------------------------------
-  // LOAD SHOW LIST
-  // -------------------------------------------------------
-
-  async function loadVisitWorkspace(
-    visitId: number
-  ) {
-    workspaceRead.current?.abort();
-    const request = new AbortController();
-    workspaceRead.current = request;
-    try {
-      setError(null);
-
-      const [
-        performanceResponse,
-        visitResponse,
-      ] = await Promise.all([
-        adminFetch(
-          `/api/shows/visits/${visitId}/performance`, { signal: request.signal }
-        ),
-
-        adminFetch(
-          `/api/shows/visits/${visitId}`, { signal: request.signal }
-        ),
-      ]);
-
-      if (!performanceResponse.ok) {
-        throw new Error(
-          await readApiError(
-            performanceResponse,
-            "Show performance could not be loaded."
-          )
-        );
-      }
-
-      if (!visitResponse.ok) {
-        throw new Error(
-          await readApiError(
-            visitResponse,
-            "Show visit could not be loaded."
-          )
-        );
-      }
-
-      const performanceData =
-        (await performanceResponse.json()) as VisitPerformance;
-
-      const visitData =
-        (await visitResponse.json()) as VisitDetail;
-
-      if (request.signal.aborted) return;
-      setPerformance(
-        performanceData
-      );
-
-      setVisitDetail(
-        visitData
-      );
-    } catch (error) {
-      if (request.signal.aborted) return;
-      console.error(
-        "Show visit workspace loading error:",
-        error
-      );
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Show visit could not be loaded."
-      );
-    }
-  }
+  const visitId = showVisitModal ? activeVisit?.id ?? null : null;
+  const performanceQuery = useQuery({ ...adminQuery.visitPerformance<VisitPerformance>(visitId), enabled: visitId !== null });
+  const detailQuery = useQuery({ ...adminQuery.visit<VisitDetail>(visitId), enabled: visitId !== null });
+  const performance = performanceQuery.data ?? null;
+  const visitDetail = detailQuery.data ?? null;
+  const loadError = active.error?.message ?? performanceQuery.error?.message ?? detailQuery.error?.message;
 
   // -------------------------------------------------------
   // OPEN START VISIT
@@ -564,7 +405,6 @@ export default function ActiveShowPanel() {
       return;
     }
 
-    void loadVisitWorkspace(activeVisit.id);
 
     setShowEndForm(false);
     setShowReview(false);
@@ -579,17 +419,13 @@ export default function ActiveShowPanel() {
     setShowVisitModal(false);
     setShowEndForm(false);
     setShowReview(false);
-    setPerformance(null);
-    setVisitDetail(null);
 
-    // The active visit disappears immediately after finalization.
-    workspaceRead.current?.abort();
-    setActiveVisit(null);
+    setConfirmedAdminData(client, adminQuery.activeVisit<ActiveVisitResponse>().queryKey, { activeVisit: null });
 
     // Finalizing a Show can change the Singles Funds balance and Show
     // history, so let the rest of the dashboard refresh without requiring
     // a browser reload.
-    notifyBusinessDataChanged();
+    invalidate("shows", "showPacks", "inventory", "funds", "accounting", "position", "reports", "recommendations");
   }
 
   // -------------------------------------------------------
@@ -745,7 +581,7 @@ export default function ActiveShowPanel() {
           )}
         </div>
 
-        {error && (
+        {(error || loadError) && (
           <div
             style={{
               padding: "12px 24px",
@@ -757,7 +593,7 @@ export default function ActiveShowPanel() {
               fontSize: "12px",
             }}
           >
-            {error}
+            {error || loadError}
           </div>
         )}
       </div>
@@ -772,13 +608,11 @@ export default function ActiveShowPanel() {
           ) => {
             setShowStartModal(false);
 
-            setActiveVisit(visit);
-
-            void loadVisitWorkspace(visit.id);
+            setConfirmedAdminData(client, adminQuery.activeVisit<ActiveVisitResponse>().queryKey, { activeVisit: visit });
             setShowVisitModal(true);
 
             // Starting a visit changes Show state throughout the app.
-            notifyBusinessDataChanged();
+            invalidate("shows", "inventory", "funds", "position");
           }}
         />
       )}
@@ -800,17 +634,12 @@ export default function ActiveShowPanel() {
               showReview
             }
             onClose={() => {
-              workspaceRead.current?.abort();
               setShowVisitModal(false);
               setShowEndForm(false);
               setShowReview(false);
             }}
             onRefresh={async () => {
-              await loadVisitWorkspace(
-                activeVisit.id
-              );
-
-              await loadActiveVisit();
+              await Promise.all([performanceQuery.refetch(), detailQuery.refetch(), active.refetch()]);
             }}
             onBeginEnd={() => {
               setShowEndForm(true);
@@ -848,28 +677,10 @@ function StartVisitModal({
     visit: ShowVisit
   ) => Promise<void>;
 }) {
-  const [shows, setShows] = useState<Show[]>([]);
-  const [showsLoading, setShowsLoading] = useState(true);
-  const [showsError, setShowsError] = useState("");
-  const [showsRetry, setShowsRetry] = useState(0);
-  useEffect(() => {
-    const request = new AbortController();
-    setShowsLoading(true);
-    setShowsError("");
-    void adminFetch("/api/shows", { signal: request.signal }).then(async response => {
-      if (!response.ok) throw new Error("Shows could not be loaded.");
-      const data = await response.json() as Show[];
-      if (request.signal.aborted) return;
-      setShows(data);
-      const firstShow = data.find(show => show.active);
-      if (firstShow) setForm(current => current.showId ? current : { ...current, showId: String(firstShow.id) });
-    }).catch(cause => {
-      if (!request.signal.aborted) setShowsError(cause.message);
-    }).finally(() => {
-      if (!request.signal.aborted) setShowsLoading(false);
-    });
-    return () => request.abort();
-  }, [showsRetry]);
+  const showQuery = useQuery(adminQuery.shows<Show[]>());
+  const shows = showQuery.data ?? [];
+  const showsLoading = showQuery.isPending;
+  const showsError = showQuery.error?.message;
 
   const activeShows =
     shows.filter(
@@ -897,162 +708,44 @@ function StartVisitModal({
   const [error, setError] =
     useState<string | null>(null);
 
-  const [currentSinglesFunds, setCurrentSinglesFunds] =
-    useState<number | null>(null);
-
-  const [currentSinglesCash, setCurrentSinglesCash] =
-    useState<number | null>(null);
-
-  const [currentSinglesDigital, setCurrentSinglesDigital] =
-    useState<number | null>(null);
-
-  const [currentSinglesUnallocated, setCurrentSinglesUnallocated] =
-    useState<number | null>(null);
-
-  const [fundsLoading, setFundsLoading] =
-    useState(true);
-
-  const [availablePacks, setAvailablePacks] = useState<AvailablePackProduct[]>([]);
-  const [packsLoading, setPacksLoading] = useState(true);
+  const funds = useQuery(adminQuery.funds());
+  const packQuery = useQuery(adminQuery.availablePacks<AvailablePackProduct[]>());
+  const currentSinglesFunds = funds.data ? Number(funds.data.singlesBalance ?? 0) : null;
+  const currentSinglesCash = funds.data ? Number(funds.data.singlesCashBalance ?? 0) : null;
+  const currentSinglesDigital = funds.data ? Number(funds.data.singlesDigitalBalance ?? 0) : null;
+  const currentSinglesUnallocated = funds.data ? Number(funds.data.singlesUnallocatedBalance ?? 0) : null;
+  const fundsLoading = funds.isPending;
+  const availablePacks = packQuery.data ?? [];
+  const packsLoading = packQuery.isPending;
   const [selectedPacks, setSelectedPacks] = useState<Record<number, { selected: boolean; quantity: string; declaredValue: string }>>({});
 
   useEffect(() => {
-    const request = new AbortController();
-    async function loadPacks() {
-      try {
-        setPacksLoading(true);
-        const response = await adminFetch("/api/shows/packs/available", { signal: request.signal });
-        if (!response.ok) throw new Error(await readApiError(response, "Pack inventory could not be loaded."));
-        const items = (await response.json()) as AvailablePackProduct[];
-        if (!request.signal.aborted) {
-          setAvailablePacks(items);
-          setSelectedPacks(Object.fromEntries(items.map(item => [item.sourceBoxProductId, {
-            selected: false,
-            quantity: String(item.availablePacks),
-            declaredValue: item.defaultPackPrice === null ? "" : String(item.defaultPackPrice),
-          }])));
-        }
-      } catch (cause) {
-        if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Pack inventory could not be loaded.");
-      } finally {
-        if (!request.signal.aborted) setPacksLoading(false);
-      }
-    }
-    void loadPacks();
-    return () => { request.abort(); };
-  }, []);
+    const first = showQuery.data?.find(show => show.active);
+    if (first) setForm(current => current.showId ? current : { ...current, showId: String(first.id) });
+  }, [showQuery.data]);
 
-  // The live Singles ledger is the source of truth for both the total
-  // balance and where that money is actually held. When the modal opens,
-  // load the persistent Cash and Digital balances and use those exact
-  // values as the starting Show snapshot.
+  // Capture first-load defaults while preserving all edits during revalidation.
+  const initializedFunds = useRef(false);
   useEffect(() => {
-    const request = new AbortController();
-
-    async function loadSinglesFunds() {
-      try {
-        setFundsLoading(true);
-
-        const response = await adminFetch(
-          "/api/funds/summary", { signal: request.signal }
-        );
-
-        if (!response.ok) {
-          throw new Error(
-            await readApiError(
-              response,
-              "Singles funds could not be loaded."
-            )
-          );
-        }
-
-        const summary =
-          (await response.json()) as FundsSummary;
-
-        const singlesBalance = Number(
-          summary.singlesBalance ?? 0
-        );
-
-        const singlesCash = Number(
-          summary.singlesCashBalance ?? 0
-        );
-
-        const singlesDigital = Number(
-          summary.singlesDigitalBalance ?? 0
-        );
-
-        const singlesUnallocated = Number(
-          summary.singlesUnallocatedBalance ?? 0
-        );
-
-        if (
-          !Number.isFinite(singlesBalance) ||
-          !Number.isFinite(singlesCash) ||
-          !Number.isFinite(singlesDigital) ||
-          !Number.isFinite(singlesUnallocated)
-        ) {
-          throw new Error(
-            "Singles funds balance is invalid."
-          );
-        }
-
-        if (request.signal.aborted) {
-          return;
-        }
-
-        setCurrentSinglesFunds(
-          singlesBalance
-        );
-
-        setCurrentSinglesCash(
-          singlesCash
-        );
-
-        setCurrentSinglesDigital(
-          singlesDigital
-        );
-
-        setCurrentSinglesUnallocated(
-          singlesUnallocated
-        );
-
-        // Cash and Digital now come directly from the persistent ledger.
-        // No manual reconstruction is needed when starting a Show.
-        setForm((current) => ({
-          ...current,
-          startingCash:
-            singlesCash.toFixed(2),
-          startingDigital:
-            singlesDigital.toFixed(2),
-        }));
-      } catch (error) {
-        if (request.signal.aborted) {
-          return;
-        }
-
-        setCurrentSinglesFunds(null);
-        setCurrentSinglesCash(null);
-        setCurrentSinglesDigital(null);
-        setCurrentSinglesUnallocated(null);
-
-        setError(
-          error instanceof Error
-            ? error.message
-            : "Singles funds could not be loaded."
-        );
-      } finally {
-        if (!request.signal.aborted) {
-          setFundsLoading(false);
-        }
-      }
+    if (!initializedFunds.current && currentSinglesCash !== null && currentSinglesDigital !== null) {
+      initializedFunds.current = true;
+      setForm(current => ({
+        ...current, startingCash: current.startingCash || currentSinglesCash.toFixed(2),
+        startingDigital: current.startingDigital || currentSinglesDigital.toFixed(2),
+      }));
     }
+  }, [currentSinglesCash, currentSinglesDigital]);
 
-    void loadSinglesFunds();
-
-    return () => {
-      request.abort();
-    };
-  }, []);
+  useEffect(() => {
+    if (!packQuery.data) return;
+    setSelectedPacks(current => ({
+      ...Object.fromEntries(packQuery.data!.map(item => [item.sourceBoxProductId, {
+        selected: false, quantity: String(item.availablePacks),
+        declaredValue: item.defaultPackPrice === null ? "" : String(item.defaultPackPrice),
+      }])),
+      ...current,
+    }));
+  }, [packQuery.data]);
 
   const enteredStartingCashCents =
     moneyInputToCents(
@@ -1390,7 +1083,7 @@ function StartVisitModal({
         }
       >
         <ModalBody>
-          {showsLoading ? <p role="status">Loading Shows...</p> : showsError ? <p role="alert">{showsError} <button type="button" className="secondary-button" onClick={() => setShowsRetry(value => value + 1)}>Retry</button></p> : activeShows.length ===
+          {showsLoading ? <p role="status">Loading Shows...</p> : showsError ? <p role="alert">{showsError} <button type="button" className="secondary-button" onClick={() => void showQuery.refetch()}>Retry</button></p> : activeShows.length ===
           0 ? (
             <NoticeBox>
               No active Shows are
@@ -1766,9 +1459,9 @@ function StartVisitModal({
             </>
           )}
 
-          {error && (
+          {(error || funds.error || packQuery.error) && (
             <ErrorBox>
-              {error}
+              {error || funds.error?.message || packQuery.error?.message}
             </ErrorBox>
           )}
         </ModalBody>
@@ -1842,6 +1535,7 @@ function ActiveVisitModal({
 
   onFinalized: () => Promise<void>;
 }) {
+  const invalidate = useAdminInvalidation();
   const [
     endingForm,
     setEndingForm,
@@ -1861,81 +1555,24 @@ function ActiveVisitModal({
   const [error, setError] =
     useState<string | null>(null);
 
-  const [inventory, setInventory] =
-    useState<ShowInventoryItem[]>([]);
-
-  const [inventoryLoading, setInventoryLoading] =
-    useState(true);
-
-  const [selectedInventory, setSelectedInventory] =
-    useState<ShowInventoryItem | null>(null);
-
-  const [saleNotice, setSaleNotice] =
-    useState<string | null>(null);
-
-  const [packSnapshots, setPackSnapshots] = useState<ShowPackSnapshot[]>([]);
-  const [packsLoading, setPacksLoading] = useState(true);
+  const stock = useQuery(adminQuery.inventory());
+  const packs = useQuery(adminQuery.showPacks<ShowPackSnapshot[]>(visit.id));
+  const inventory = (stock.data ?? []).filter(item => item.productType === "SEALED" && item.unitsOnHand > 0);
+  const inventoryLoading = stock.isPending;
+  const packSnapshots = packs.data ?? [];
+  const packsLoading = packs.isPending;
+  const [selectedInventory, setSelectedInventory] = useState<ShowInventoryItem | null>(null);
+  const [saleNotice, setSaleNotice] = useState<string | null>(null);
   const [packEndingForms, setPackEndingForms] = useState<Record<number, PackEndingForm>>({});
   const [packAction, setPackAction] = useState<{ type: "ADD" | "BREAK"; snapshot: ShowPackSnapshot } | null>(null);
 
-  const loadPackSnapshots = useCallback(async () => {
-    try {
-      setPacksLoading(true);
-      const response = await adminFetch(`/api/shows/visits/${visit.id}/pack-snapshots`);
-      if (!response.ok) throw new Error(await readApiError(response, "Show pack tracking could not be loaded."));
-      const snapshots = (await response.json()) as ShowPackSnapshot[];
-      setPackSnapshots(snapshots);
-      setPackEndingForms(current => Object.fromEntries(snapshots.map(snapshot => [snapshot.id, current[snapshot.id] ?? {
-        endingPacks: String(snapshot.startingPacks + snapshot.addedPacks - snapshot.giveaways - snapshot.damaged),
-        actualRevenue: "",
-        actualCashRevenue: "",
-        actualDigitalRevenue: "",
-      }])));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Show pack tracking could not be loaded.");
-    } finally {
-      setPacksLoading(false);
-    }
-  }, [visit.id]);
-
-  const loadInventory = useCallback(async () => {
-    try {
-      setInventoryLoading(true);
-      const response = await adminFetch("/api/inventory");
-      if (!response.ok) throw new Error(await readApiError(response, "Inventory could not be loaded."));
-      const data = (await response.json()) as ShowInventoryItem[];
-      setInventory(data.filter(item => item.productType === "SEALED" && item.unitsOnHand > 0));
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "Inventory could not be loaded.");
-    } finally {
-      setInventoryLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    const loadTimer = window.setTimeout(() => {
-      void loadInventory();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(loadTimer);
-    };
-  }, [loadInventory]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void loadPackSnapshots(); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [loadPackSnapshots]);
-
-  useEffect(() => {
-    if (!showEndForm) return;
-    setPackEndingForms(Object.fromEntries(packSnapshots.map(snapshot => [snapshot.id, {
+    if (!packs.data) return;
+    setPackEndingForms(current => Object.fromEntries(packs.data!.map(snapshot => [snapshot.id, current[snapshot.id] ?? {
       endingPacks: String(snapshot.startingPacks + snapshot.addedPacks - snapshot.giveaways - snapshot.damaged),
-      actualRevenue: "",
-      actualCashRevenue: "",
-      actualDigitalRevenue: "",
+      actualRevenue: "", actualCashRevenue: "", actualDigitalRevenue: "",
     }])));
-  }, [showEndForm, packSnapshots]);
+  }, [packs.data]);
 
   async function savePackAdjustments(snapshot: ShowPackSnapshot, giveaways: number, damaged: number) {
     try {
@@ -1946,8 +1583,7 @@ function ActiveVisitModal({
         body: JSON.stringify({ giveaways, damaged }),
       });
       if (!response.ok) throw new Error(await readApiError(response, "Pack adjustments could not be saved."));
-      await loadPackSnapshots();
-      notifyBusinessDataChanged();
+      invalidate("showPacks", "reports", "shows");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Pack adjustments could not be saved.");
     }
@@ -2153,9 +1789,9 @@ function ActiveVisitModal({
                 }
               />
 
-              {error && (
+              {(error || packs.error || stock.error) && (
                 <ErrorBox>
-                  {error}
+                  {error ?? packs.error?.message ?? stock.error?.message}
                 </ErrorBox>
               )}
             </ModalBody>
@@ -2389,8 +2025,7 @@ function ActiveVisitModal({
             setSelectedInventory(null);
             setSaleNotice(`${saleNumber} recorded successfully.`);
             window.setTimeout(() => setSaleNotice(null), 3500);
-            void loadInventory();
-            notifyBusinessDataChanged();
+            invalidate("sales", "inventory", "funds", "accounting", "shows", "position", "recommendations");
           }}
         />
       )}
@@ -2404,9 +2039,7 @@ function ActiveVisitModal({
           setPackAction(null);
           setSaleNotice(message);
           window.setTimeout(() => setSaleNotice(null), 3500);
-          void loadPackSnapshots();
-          void loadInventory();
-          notifyBusinessDataChanged();
+          invalidate("showPacks", "inventory", "shows", "position", "reports", "recommendations");
         }}
       />}
     </ModalShell>
@@ -2467,35 +2100,13 @@ function PackActionModal({ visitId, snapshot, type, onClose, onComplete }: {
   onComplete: (message: string) => Promise<void>;
 }) {
   const [quantity, setQuantity] = useState("1");
-  const [available, setAvailable] = useState<number | null>(null);
-  const [availableBoxes, setAvailableBoxes] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const packQuery = useQuery({ ...adminQuery.availablePacks<AvailablePackProduct[]>(), enabled: type === "ADD" });
+  const stock = useQuery({ ...adminQuery.inventory(), enabled: type === "BREAK" });
+  const available = packQuery.data?.find(item => item.sourceBoxProductId === snapshot.sourceBoxProductId)?.availablePacks;
+  const availableBoxes = stock.data?.find(item => item.productId === snapshot.sourceBoxProductId)?.unitsOnHand;
+  const loading = type === "ADD" ? packQuery.isPending : stock.isPending;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        setLoading(true);
-        if (type === "ADD") {
-          const response = await adminFetch("/api/shows/packs/available");
-          if (!response.ok) throw new Error(await readApiError(response, "Available packs could not be loaded."));
-          const products = (await response.json()) as AvailablePackProduct[];
-          if (!cancelled) setAvailable(products.find(item => item.sourceBoxProductId === snapshot.sourceBoxProductId)?.availablePacks ?? 0);
-        } else {
-          const inventoryResponse = await adminFetch("/api/inventory");
-          if (!inventoryResponse.ok) throw new Error("Source Box inventory could not be loaded.");
-          const inventory = (await inventoryResponse.json()) as ShowInventoryItem[];
-          if (!cancelled) setAvailableBoxes(inventory.find(row => row.productId === snapshot.sourceBoxProductId)?.unitsOnHand ?? 0);
-        }
-      } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "Pack inventory could not be loaded.");
-      } finally { if (!cancelled) setLoading(false); }
-    }
-    void load();
-    return () => { cancelled = true; };
-  }, [snapshot.sourceBoxProductId, type]);
 
   const max = type === "ADD" ? available ?? 0 : availableBoxes ?? 0;
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -2565,28 +2176,11 @@ function QuickShowSaleModal({
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState(item.expectedSalePrice === null ? "" : String(item.expectedSalePrice));
   const [payment, setPayment] = useState<"CASH" | "DIGITAL">("CASH");
-  const [detail, setDetail] = useState<InventoryDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cost = useQuery(adminQuery.inventoryDetail<InventoryDetail>(item.productId));
+  const detail = cost.data;
+  const loading = cost.isPending;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function loadDetail() {
-      try {
-        const response = await adminFetch(`/api/inventory/${item.productId}`);
-        if (!response.ok) throw new Error(await readApiError(response, "Inventory cost could not be loaded."));
-        const data = (await response.json()) as InventoryDetail;
-        if (!cancelled) setDetail(data);
-      } catch (error) {
-        if (!cancelled) setError(error instanceof Error ? error.message : "Inventory cost could not be loaded.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void loadDetail();
-    return () => { cancelled = true; };
-  }, [item.productId]);
 
   const numericPrice = Number(price);
   const validPrice = price.trim() !== "" && Number.isFinite(numericPrice) && numericPrice >= 0;
@@ -2664,7 +2258,7 @@ function QuickShowSaleModal({
         <fieldset className="show-payment"><legend>Payment method</legend>{(["CASH", "DIGITAL"] as const).map(method =>
           <button key={method} type="button" aria-pressed={payment === method} className={payment === method ? "is-active" : ""} onClick={() => setPayment(method)}>{method === "CASH" ? "Cash" : "Digital"}</button>
         )}</fieldset>
-        {error && <ErrorBox>{error}</ErrorBox>}
+        {(error || cost.error) && <ErrorBox>{error ?? cost.error?.message}</ErrorBox>}
       </ModalBody>
       <ModalFooter>
         <SecondaryButton onClick={onClose} disabled={saving}>Cancel</SecondaryButton>

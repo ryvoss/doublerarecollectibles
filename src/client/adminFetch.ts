@@ -21,7 +21,8 @@ async function loadCsrfToken() {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
     }).then(async (response) => {
-      if (response.status === 401) handleAdminUnauthorized();
+      if (requestGeneration !== csrfGeneration) throw new Error("The admin session changed.");
+      if (response.status === 401) endAdminSession();
       if (!response.ok) throw new Error("The secure admin session could not be verified.");
       const payload = await response.json() as { csrfToken?: unknown };
       if (typeof payload.csrfToken !== "string" || payload.csrfToken.length < 32) {
@@ -46,7 +47,7 @@ export function clearAdminCsrfToken() {
   csrfRequest = null;
 }
 
-function handleAdminUnauthorized() {
+export function endAdminSession() {
   clearAdminCsrfToken();
 
   if (typeof window === "undefined") return;
@@ -57,11 +58,12 @@ function handleAdminUnauthorized() {
 }
 
 function handleAdminResponse(response: Response) {
-  if (response.status === 401) handleAdminUnauthorized();
+  if (response.status === 401) endAdminSession();
   return response;
 }
 
 export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  const generation = csrfGeneration;
   const method = requestMethod(input, init);
   if (!UNSAFE_METHODS.has(method)) {
     const response = await fetch(input, {
@@ -69,16 +71,19 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
       credentials: init.credentials ?? "same-origin",
     });
     init.signal?.throwIfAborted();
+    if (generation !== csrfGeneration) throw new Error("The admin session changed.");
     return handleAdminResponse(response);
   }
 
   const headers = new Headers(init.headers);
   headers.set("X-CSRF-Token", await loadCsrfToken());
+  if (generation !== csrfGeneration) throw new Error("The admin session changed.");
   const response = await fetch(input, {
     ...init,
     credentials: init.credentials ?? "same-origin",
     headers,
   });
-  if (method === "POST" && String(input) === "/api/auth/logout") clearAdminCsrfToken();
+  if (generation !== csrfGeneration) throw new Error("The admin session changed.");
+  if (method === "POST" && String(input) === "/api/auth/logout" && response.ok) endAdminSession();
   return handleAdminResponse(response);
 }

@@ -1,3 +1,6 @@
+import { setConfirmedAdminData } from "../queries/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { adminFetch } from "../adminFetch";
@@ -32,19 +35,27 @@ async function api(path = "", method = "GET", body?: unknown) {
   return data;
 }
 export default function OrderWhatIfPage() {
-  const [scenarios, setScenarios] = useState<SavedOrderWhatIf[]>([]), [editor, setEditor] = useState<Editor | null>(null);
-  const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function load() {
-    setLoading(true); setError("");
-    try { setScenarios(await api()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load scenarios."); } finally { setLoading(false); }
+  const client = useQueryClient();
+  const list = adminQuery.scenarios<SavedOrderWhatIf[]>("orders");
+  const query = useQuery(list);
+  const scenarios = query.data ?? [];
+  const loading = query.isPending;
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [busy, setBusy] = useState(false), [actionError, setError] = useState("");
+  const error = actionError || query.error?.message;
+  const load = () => query.refetch();
+  function setScenarios(update: (current: SavedOrderWhatIf[]) => SavedOrderWhatIf[]) {
+
+    setConfirmedAdminData(client, list.queryKey, current => update(current ?? []));
   }
-  useEffect(() => { void load(); }, []);
   async function open(id: number, duplicate = false) {
+    if (busy) return;
     setBusy(true); setError("");
     try { setEditor(edit(await api(`/${id}`), duplicate)); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not open scenario."); } finally { setBusy(false); }
   }
   async function remove(scenario: SavedOrderWhatIf) {
     if (!window.confirm(`Delete "${scenario.name}"? Only this planning scenario will be deleted.`)) return;
+    if (busy) return;
     setBusy(true); setError("");
     try { await api(`/${scenario.id}`, "DELETE", { updatedAt: scenario.updatedAt }); setScenarios(current => current.filter(item => item.id !== scenario.id)); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not delete scenario."); } finally { setBusy(false); }

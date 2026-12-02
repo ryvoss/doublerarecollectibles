@@ -1,3 +1,6 @@
+import { setConfirmedAdminData } from "../queries/queryClient";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import { adminFetch } from "../adminFetch";
 import { useEffect, useMemo, useState } from "react";
 import type {
@@ -69,58 +72,24 @@ export default function PublicListingManager({
 }: {
   onClose: () => void;
 }) {
-  const [items, setItems] = useState<AdminPublicListingItem[]>([]);
-  const [drafts, setDrafts] = useState<Record<number, ListingDraft>>({});
+  const client = useQueryClient();
+  const listing = adminQuery.listings();
+  const query = useQuery(listing);
+  const items = query.data ?? [];
+  const baseline = useMemo(() => draftsFrom(items), [items]);
+  const [overrides, setDrafts] = useState<Record<number, Partial<ListingDraft>>>({});
+  const drafts = useMemo(() => Object.fromEntries(Object.entries(baseline).map(([id, item]) =>
+    [id, { ...item, ...overrides[Number(id)] }]
+  )), [baseline, overrides]);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState<ListingFilter>("ALL");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const loading = query.isPending;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [bulkImagesOpen, setBulkImagesOpen] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    async function loadListings() {
-      try {
-        setLoading(true);
-        setError(null);
-        const response = await adminFetch("/api/products/public-listings", {
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          throw new Error("Public listings could not be loaded.");
-        }
-
-        const data = await response.json() as AdminPublicListingItem[];
-        if (!controller.signal.aborted) {
-          setItems(data);
-          setDrafts(draftsFrom(data));
-          setSelectedIds(new Set());
-        }
-      } catch (loadError) {
-        if (!controller.signal.aborted) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Public listings could not be loaded.",
-          );
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void loadListings();
-    return () => controller.abort();
-  }, [reloadKey]);
 
   const dirtyIds = useMemo(() => {
     const dirty = new Set<number>();
@@ -222,7 +191,7 @@ export default function PublicListingManager({
     setDrafts((current) => {
       const next = { ...current };
       selectedIds.forEach((productId) => {
-        if (next[productId]) {
+        if (baseline[productId]) {
           next[productId] = { ...next[productId], ...update };
         }
       });
@@ -323,7 +292,18 @@ export default function PublicListingManager({
       setSuccess(
         `${savedCount} ${savedCount === 1 ? "listing" : "listings"} saved.`,
       );
-      setReloadKey((key) => key + 1);
+      const submitted = new Set(updates.map(update => update.id));
+      const sent = new Map(updates.map(update => [update.id, update]));
+
+      setConfirmedAdminData(client, listing.queryKey, current => current?.map(item => {
+        const update = sent.get(item.id);
+        return update ? { ...item, ...update } : item;
+      }));
+      setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id, draft]) =>
+        !submitted.has(Number(id)) || draft !== overrides[Number(id)]
+      )));
+      void client.invalidateQueries({ queryKey: listing.queryKey, exact: true });
+      void client.invalidateQueries({ queryKey: adminQuery.products().queryKey, exact: true });
     } catch (saveError) {
       setError(
         saveError instanceof Error
@@ -428,12 +408,14 @@ export default function PublicListingManager({
         </aside>}
 
         <div className="public-listing-content">
+          {query.isFetching && query.data && <p role="status">Refreshing listings...</p>}
+          {query.error && query.data && <p role="alert">{query.error.message} <button type="button" onClick={() => void query.refetch()}>Retry</button></p>}
           {loading ? (
             <div className="public-listing-state" role="status">Loading sellable products...</div>
-          ) : error && items.length === 0 ? (
+          ) : query.error && items.length === 0 ? (
             <div className="public-listing-state">
               <strong>Listings unavailable</strong>
-              <button type="button" className="secondary-button" onClick={() => setReloadKey((key) => key + 1)}>Try Again</button>
+              <button type="button" className="secondary-button" onClick={() => void query.refetch()}>Try Again</button>
             </div>
           ) : visibleItems.length === 0 ? (
             <div className="public-listing-state">
@@ -475,9 +457,11 @@ export default function PublicListingManager({
                       productName={draft.displayName.trim() || item.internalName}
                       imageUrl={item.imageUrl}
                       onImageChange={(imageUrl) => {
-                        setItems((current) => current.map((candidate) =>
+
+                        setConfirmedAdminData(client, listing.queryKey, current => current?.map(candidate =>
                           candidate.id === item.id ? { ...candidate, imageUrl } : candidate
                         ));
+                        void client.invalidateQueries({ queryKey: adminQuery.products().queryKey, exact: true });
                         setSuccess(imageUrl ? "Product image saved." : "Product image removed.");
                       }}
                     />
@@ -597,7 +581,7 @@ export default function PublicListingManager({
           </div>
         </footer>
       </section>
-      {bulkImagesOpen && <BulkProductImageUpload onClose={() => setBulkImagesOpen(false)} onUploaded={() => setReloadKey((key) => key + 1)} />}
+      {bulkImagesOpen && <BulkProductImageUpload onClose={() => setBulkImagesOpen(false)} />}
     </div>
   );
 }

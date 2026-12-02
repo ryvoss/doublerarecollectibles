@@ -1,4 +1,7 @@
-import { notifyBusinessChange, useLatestRead } from "../businessRefresh";
+import type { CatalogProduct as Product } from "../components/ProductModal";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { setConfirmedAdminData, useAdminInvalidation } from "../queries/queryClient";
 import { SupplierCreditsPanel, useSupplierCredits, OrderSupplier, CreditFunding, AmendOrderModal, OrderAmendmentHistory } from "../components/OrderPurchasing";
 import type { CreditApplication, Amendment } from "../components/OrderPurchasing";
 import { adminFetch } from "../adminFetch";
@@ -8,7 +11,6 @@ import { resolveOrderInventory } from "../../shared/orderConversion";
 import { analyzeLandedCosts } from "../../shared/landedCostAnalysis";
 import {
   Fragment,
-  useEffect,
   useRef,
   useState,
 } from "react";
@@ -22,28 +24,6 @@ import type { LandedCostMethod } from "../../shared/landedCostAnalysis";
 // ---------------------------------------------------------
 // TYPES
 // ---------------------------------------------------------
-
-type Product = {
-  id: number;
-  itemId: string;
-  name: string;
-  displayName: string | null;
-  shortDescription: string | null;
-  imageUrl: string | null;
-  type: "SEALED" | "SINGLE";
-  unitType: "CASE" | "BOX" | "ITEM";
-  parentProductId: number | null;
-  quantityPerParent: number | null;
-  sellable: boolean;
-  active: boolean;
-  expectedSalePrice: string | number | null;
-  publicVisible: boolean;
-  publicPrice: string | number | null;
-  featured: boolean;
-  packsPerBox: number | null;
-  packDisplayName: string | null;
-  defaultPackPrice: string | number | null;
-};
 
 type OrderStatus =
   | "DRAFT"
@@ -224,18 +204,6 @@ export default function OrdersPage({
   quickActionOnly = false,
   onQuickActionClose,
 }: OrdersPageProps = {}) {
-  const [orders, setOrders] =
-    useState<Order[]>([]);
-
-  const [products, setProducts] =
-    useState<Product[]>([]);
-
-  const [loading, setLoading] =
-    useState(!quickActionOnly);
-
-  const [error, setError] =
-    useState<string | null>(null);
-
   const [statusFilter, setStatusFilter] =
     useState<StatusFilter>("ALL");
 
@@ -249,78 +217,53 @@ export default function OrdersPage({
     setSelectedOrderId,
   ] = useState<number | null>(initialSelectedOrderId);
 
-  const orderRead = useLatestRead();
-  const [catalogReady, setCatalogReady] = useState(false);
-  const [orderReady, setOrderReady] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const catalogRead = useLatestRead();
+  const client = useQueryClient();
+  const list = useQuery({ ...adminQuery.orders<Order[]>(), enabled: !quickActionOnly });
+  const quickDetail = useQuery({ ...adminQuery.order<Order>(selectedOrderId), enabled: false });
+  const catalog = useQuery({ ...adminQuery.products(), enabled: !quickActionOnly || selectedOrderId !== null });
+  const orders = quickActionOnly ? quickDetail.data ? [quickDetail.data] : [] : list.data ?? [];
+  const products = catalog.data ?? [];
+  const catalogReady = catalog.data !== undefined;
+  const orderReady = list.data !== undefined;
+  const catalogError = catalog.error?.message;
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const failedOrderId = useRef<number | null>(null);
+  const loading = (!quickActionOnly && list.isFetching) || detailLoading;
+  const error = detailError ?? (quickActionOnly ? undefined : list.error?.message);
 
-  const failedOrderId = useRef<number | undefined>(undefined);
-
-  async function loadOrders(id?: number) {
-    orderRead.current?.abort();
-    const request = new AbortController();
-    orderRead.current = request;
+  async function loadOrders(id: number) {
+    setDetailLoading(true);
+    setDetailError(null);
     failedOrderId.current = id;
-    setLoading(true);
-    setError(null);
     try {
-      const response = await adminFetch(id === undefined ? "/api/orders" : `/api/orders/${id}`, { signal: request.signal });
-      if (!response.ok) throw new Error("Orders could not be refreshed.");
-      if (id === undefined) {
-        const data = await response.json() as Order[];
-        if (!request.signal.aborted) setOrders(data);
-      } else {
-        const data = await response.json() as Order;
-        if (!request.signal.aborted) setOrders(current => upsertOrder(current, data));
-      }
-      if (!request.signal.aborted) setOrderReady(true);
-    } catch (cause) {
-      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : "Orders could not be refreshed.");
+      const detail = adminQuery.order<Order>(id);
+      await client.cancelQueries({ queryKey: detail.queryKey, exact: true });
+      const data = await client.fetchQuery({ ...detail, staleTime: 0 });
+      setConfirmedAdminData(client, listKey, current => current ? upsertOrder(current, data) : undefined);
+      // The detail is authoritative. Reconcile inactive history when next opened.
+      if (quickActionOnly) void client.invalidateQueries({ queryKey: listKey, refetchType: "none" });
+    } catch (error) {
+      setDetailError(error instanceof Error ? error.message : "Order details could not be refreshed.");
     } finally {
-      if (!request.signal.aborted) setLoading(false);
+      setDetailLoading(false);
     }
   }
 
-  async function loadCatalog() {
-    catalogRead.current?.abort();
-    const request = new AbortController();
-    catalogRead.current = request;
-    setCatalogError(null);
-    try {
-      const response = await adminFetch("/api/products", { signal: request.signal });
-      if (!response.ok) throw new Error("Product options could not be loaded.");
-      const data = await response.json() as Product[];
-      if (!request.signal.aborted) {
-        setProducts(data);
-        setCatalogReady(true);
-      }
-    } catch (cause) {
-      if (!request.signal.aborted) setCatalogError(cause instanceof Error ? cause.message : "Product options could not be loaded.");
-    }
-  }
-
-  useEffect(() => {
-    if (!quickActionOnly) {
-      void loadOrders();
-      void loadCatalog();
-    }
-  }, [quickActionOnly]);
-
+  const listKey = adminQuery.orders<Order[]>().queryKey;
   function showCreatedOrder(order: Order) {
-    setOrders(current => upsertOrder(current, {
-      ...order,
-      lines: [],
-      amendments: [],
-      corrections: [],
-      creditApplications: [],
-      fundEntry: null,
-      receivingStatus: "DRAFT",
+    const draft: Order = {
+      ...order, lines: [], amendments: [], corrections: [], creditApplications: [],
+      fundEntry: null, receivingStatus: "DRAFT",
       receivingTotals: { purchased: 0, received: 0, inbound: 0 },
-    }));
+    };
+    setConfirmedAdminData(client, adminQuery.order<Order>(order.id).queryKey, draft);
+
+    setConfirmedAdminData(client, listKey, current => current ? upsertOrder(current, draft) : undefined);
+    if (!client.getQueryData(listKey) && !quickActionOnly) void list.refetch();
+    if (quickActionOnly) void client.invalidateQueries({ queryKey: listKey, refetchType: "none" });
     setSelectedOrderId(order.id);
     setShowNewOrderModal(false);
-    if (quickActionOnly) void loadCatalog();
   }
 
   const filteredOrders =
@@ -366,8 +309,9 @@ export default function OrdersPage({
   const credits = useSupplierCredits(!quickActionOnly || Boolean(selectedOrder?.supplierName));
   const refreshError = error || catalogError;
   const retry = () => {
-    if (catalogError) void loadCatalog();
-    if (error) void loadOrders(failedOrderId.current);
+    if (catalogError) void catalog.refetch();
+    if (detailError && failedOrderId.current !== null) void loadOrders(failedOrderId.current);
+    if (list.error && !quickActionOnly) void list.refetch();
   };
 
   if (quickActionOnly) {
@@ -968,6 +912,7 @@ function OrderDetailModal({
     orderId: number
   ) => Promise<void>;
 }) {
+  const invalidate = useAdminInvalidation();
   const [showAddLine, setShowAddLine] =
     useState(false);
 
@@ -1075,7 +1020,7 @@ function OrderDetailModal({
       // Finalizing an order changes both sealed inventory and sealed funds.
       // Let the Command Center and other listening components refresh
       // immediately without requiring a full-page reload.
-      notifyBusinessChange("inventory", "funds", "accounting", "position", "credits", "recommendations");
+      invalidate("inventory", "funds", "accounting", "position", "credits", "recommendations");
       setShowFinalizeReview(false);
     } catch (error) {
       console.error(
@@ -1104,7 +1049,7 @@ function OrderDetailModal({
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error ?? "Order could not be marked On the Way.");
       await onChanged(order.id);
-      notifyBusinessChange("inventory", "position", "recommendations");
+      invalidate("inventory", "position", "recommendations");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Order could not be marked On the Way.");
     } finally {
@@ -1616,7 +1561,7 @@ function OrderDetailModal({
           onReceived={async () => {
             setShowReceiveItems(false);
             await onChanged(order.id);
-            notifyBusinessChange("inventory", "position", "recommendations");
+            invalidate("inventory", "position", "recommendations");
           }}
         />
       )}
@@ -1624,7 +1569,7 @@ function OrderDetailModal({
         <OrderCorrectionModal order={order} products={products} onClose={() => setShowCorrection(false)} onCorrected={async () => {
           setShowCorrection(false);
           await onChanged(order.id);
-          notifyBusinessChange("inventory", "funds", "accounting", "position", "recommendations");
+          invalidate("inventory", "funds", "accounting", "position", "recommendations");
         }} />
       )}
       {showCorrectionHistory && !isDraft && (
@@ -1958,8 +1903,8 @@ function AddOrderLineModal({
   onClose: () => void;
   onAdded: () => Promise<void>;
 }) {
-  const [catalogProducts, setCatalogProducts] = useState(products);
-  const catalogRefresh = useLatestRead();
+  const client = useQueryClient();
+  const catalogProducts = products;
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const activeProducts =
     catalogProducts.filter(
@@ -2170,21 +2115,11 @@ function AddOrderLineModal({
           products={catalogProducts}
           onClose={() => setShowCreateProduct(false)}
           onSaved={async (createdProduct) => {
-            setCatalogProducts(current => [...current, createdProduct]);
-            if (createdProduct.unitType === "CASE") {
-              const request = new AbortController();
-              catalogRefresh.current?.abort();
-              catalogRefresh.current = request;
-              try {
-                const response = await adminFetch("/api/products", { signal: request.signal });
-                if (!response.ok) throw new Error();
-                const data = await response.json() as Product[];
-                if (request.signal.aborted) return;
-                setCatalogProducts(data);
-              } catch {
-                if (!request.signal.aborted) setError("Product saved. Matching Box options could not be refreshed.");
-              }
-            }
+            const { queryKey } = adminQuery.products();
+
+            setConfirmedAdminData(client, queryKey, current => [...(current ?? products), createdProduct]);
+            if (createdProduct.unitType === "CASE") void client.invalidateQueries({ queryKey, exact: true });
+            void client.invalidateQueries({ queryKey: adminQuery.listings().queryKey, exact: true });
             updateForm("purchasedProductId", String(createdProduct.id));
             setShowCreateProduct(false);
           }}

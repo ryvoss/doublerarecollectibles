@@ -1,6 +1,6 @@
-import { affectsBusinessResource } from "../businessRefresh";
-import { useEffect, useMemo, useState } from "react";
-import { fetchReportData } from "../reportApi";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useMemo, useState } from "react";
 
 type Interval = "weekly" | "monthly";
 type Position = {
@@ -25,32 +25,20 @@ const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 export default function BusinessHealthPage() {
   const [interval, setInterval] = useState<Interval>("weekly");
-  const [position, setPosition] = useState<Position | null>(null);
-  const [history, setHistory] = useState<Snapshot[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
-
-  useEffect(() => { const listener = (event: Event) => affectsBusinessResource(event, "position") && setRefresh(value => value + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        setLoading(true); setError("");
-        const [current, snapshots] = await Promise.all([
-          fetchReportData<Position>("/api/reports/business-position", "Current Business Health data could not be loaded."),
-          fetchReportData<Snapshot[]>(`/api/reports/business-position-snapshots?interval=${interval}`, "Business Health history could not be loaded."),
-        ]);
-        if (!cancelled) { setPosition(current); setHistory(snapshots); }
-      } catch (cause) { if (!cancelled) setError(cause instanceof Error ? cause.message : "Business Health data could not be loaded."); }
-      finally { if (!cancelled) setLoading(false); }
-    }
-    void load(); return () => { cancelled = true; };
-  }, [interval, refresh]);
-
-  const completeHistory = useMemo(() => history.filter(item => item.totalBusinessValue !== null), [history]);
-  if (loading) return <div className="panel report-state" role="status">Loading Business Health…</div>;
-  if (error || !position) return <div className="panel report-state" role="alert">{error || "Business Health data is unavailable."}<button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>;
+  const current = useQuery(adminQuery.position<Position>());
+  const snapshots = useQuery(adminQuery.snapshotHistory<Snapshot[]>(interval));
+  const position = current.data;
+  const history = snapshots.data;
+  const error = current.error?.message ?? snapshots.error?.message;
+  const loading = current.isFetching || snapshots.isFetching;
+  const retry = () => {
+    if (current.error) void current.refetch();
+    if (snapshots.error) void snapshots.refetch();
+  };
+  const completeHistory = useMemo(() => (history ?? []).filter(item => item.totalBusinessValue !== null), [history]);
+  if (!position) return error
+    ? <div className="panel report-state" role="alert">{error}<button type="button" className="secondary-button" onClick={retry}>Retry</button></div>
+    : <div className="panel report-state" role="status">Loading Business Health...</div>;
 
   const singlesInventory = position.singlesInventoryValue;
   const inventoryValue = position.sealedInventoryCost + (singlesInventory ?? 0);
@@ -67,7 +55,8 @@ export default function BusinessHealthPage() {
   const change = first && last ? last.totalBusinessValue! - first.totalBusinessValue! : null;
   const changePercent = change !== null && first.totalBusinessValue ? change / first.totalBusinessValue : null;
 
-  return <div className="business-health-page">
+  return <div className="business-health-page">{loading && <p role="status">{history ? "Refreshing Business Health..." : "Loading snapshot history..."}</p>}
+    {error && <p role="alert">{error} <button type="button" className="secondary-button" onClick={retry}>Retry</button></p>}
     <section className="business-health-current"><div className="business-health-heading"><div><span>Current Position</span><h3>Business Health</h3><p>Actual business value uses funds, supplier credits, sealed inventory at cost, and the latest Singles valuation.</p></div></div>
       <div className="business-health-current-metrics">
         <HealthMetric label="Current Business Value" value={complete ? money(position.totalBusinessValue!) : "Incomplete"} detail="Funds + inventory + supplier credits" primary />
@@ -89,7 +78,7 @@ export default function BusinessHealthPage() {
       <HealthMetric label="Potential Business Value" value={potentialBusinessValue === null ? "Incomplete" : money(potentialBusinessValue)} detail={projectionComplete ? "Current Business Value + potential sealed profit" : projectionMissing} />
     </div></section>
 
-    <section className="panel business-health-history"><div className="panel-header business-health-history-header"><div><h3>Business Value History</h3><p>Business Value change is value change, not profit.</p></div><div className="business-health-interval" role="group" aria-label="History interval">{(["weekly", "monthly"] as Interval[]).map(value => <button key={value} type="button" className={interval === value ? "is-active" : ""} aria-pressed={interval === value} onClick={() => setInterval(value)}>{value === "weekly" ? "Weekly" : "Monthly"}</button>)}</div></div>
+    <section className="panel business-health-history"><div className="panel-header business-health-history-header"><div><h3>Business Value History</h3><p>Business Value change is value change, not profit.</p></div><div className="business-health-interval" role="group" aria-label="History interval">{(["weekly", "monthly"] as Interval[]).map(value => <button key={value} type="button" className={interval === value ? "is-active" : ""} aria-pressed={interval === value} onClick={() => setInterval(value)}>{value === "weekly" ? "Weekly" : "Monthly"}</button>)}<button type="button" disabled={snapshots.isFetching} onClick={() => void snapshots.refetch()}>Refresh history</button></div></div>
       <div className="business-health-change-grid"><HealthMetric label="Starting Business Value" value={first ? money(first.totalBusinessValue!) : "—"} /><HealthMetric label="Ending Business Value" value={last ? money(last.totalBusinessValue!) : "—"} /><HealthMetric label="Dollar Change" value={change === null ? "—" : money(change)} /><HealthMetric label="Percentage Change" value={changePercent === null ? "—" : pct(changePercent)} /></div>
       <BusinessValueChart rows={completeHistory} interval={interval} />
     </section>

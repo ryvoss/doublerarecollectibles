@@ -1,6 +1,6 @@
-import { affectsBusinessResource } from "../businessRefresh";
-import { useEffect, useState } from "react";
-import { fetchReportData } from "../reportApi";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useState } from "react";
 import { filterInvestments, investmentReasons } from "../../shared/reinvestment";
 import type { InvestmentFilter, PlanningHorizon, ReinvestmentItem, ReinvestmentReport } from "../../shared/reinvestment";
 import "./ReinvestmentInsights.css";
@@ -47,17 +47,10 @@ export default function ReinvestmentInsights() {
   const [horizon, setHorizon] = useState<PlanningHorizon>(30);
   const [filter, setFilter] = useState<InvestmentFilter>("All");
   const [expanded, setExpanded] = useState<number | null>(null);
-  const [report, setReport] = useState<ReinvestmentReport | null>(null);
-  const [error, setError] = useState(""); const [loading, setLoading] = useState(true); const [refresh, setRefresh] = useState(0);
-  useEffect(() => { const listener = (event: Event) => affectsBusinessResource(event, "recommendations") && setRefresh(n => n + 1); window.addEventListener("business-data-changed", listener); return () => window.removeEventListener("business-data-changed", listener); }, []);
-  useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError("");
-    void fetchReportData<ReinvestmentReport>(`/api/reports/reinvestment?horizon=${horizon}`, "Reinvestment insights could not be loaded.", controller.signal)
-      .then(data => { if (!controller.signal.aborted) setReport(data); })
-      .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Insights unavailable."); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [horizon, refresh]);
+  const investment = useQuery(adminQuery.reinvestment<ReinvestmentReport>(horizon));
+  const report = investment.data;
+  const error = investment.error?.message;
+  const loading = investment.isFetching;
   function explain(id: number) {
     setFilter("All"); setExpanded(id);
     requestAnimationFrame(() => { const button = document.getElementById(`investment-product-${id}`); button?.scrollIntoView({ block: "center" }); button?.focus({ preventScroll: true }); });
@@ -65,10 +58,12 @@ export default function ReinvestmentInsights() {
   return <section className="reinvestment-insights" aria-labelledby="reinvestment-heading">
     <div className="investment-heading"><div><h3 id="reinvestment-heading">Reinvestment Insights</h3><p>What to buy next, what to wait on, and what to leave alone.</p></div>
       <label>Plan for <select value={horizon} onChange={event => setHorizon(Number(event.target.value) as PlanningHorizon)}>{[30, 45, 60].map(n => <option key={n} value={n}>{n} days</option>)}</select></label>
-      <button className="secondary-button" disabled={loading} onClick={() => setRefresh(n => n + 1)}>Refresh</button>
+      <button className="secondary-button" disabled={loading} onClick={() => void investment.refetch()}>Refresh</button>
     </div>
     <p className="report-note">Read-only planning estimates. No orders or fund movements are created. Grades use recent performance; purchasing actions also account for inbound stock. Quantities are sellable units, not packs inside boxes.</p>
-    {loading ? <p role="status">Calculating opportunities...</p> : error ? <div role="alert"><p>{error}</p><button className="secondary-button" onClick={() => setRefresh(n => n + 1)}>Try again</button></div> : report && <>
+    {loading && <p role="status">{report ? "Refreshing opportunities..." : "Calculating opportunities..."}</p>}
+    {error && <div role="alert"><p>{error}</p><button className="secondary-button" onClick={() => void investment.refetch()}>Try again</button></div>}
+    {report && <>
       <p className="report-note">As of {report.asOf} (America/Chicago). Sales: {report.currentFrom} through {report.asOf}; trend compares the preceding 60 days. Other report date filters do not apply.</p>
       <section className="investment-winners" aria-labelledby="investment-winners-title"><h3 id="investment-winners-title">Best places to reinvest</h3>
         {report.topOpportunities.length ? <ol>{report.topOpportunities.map(item => <li key={item.productId}><button onClick={() => explain(item.productId)}>

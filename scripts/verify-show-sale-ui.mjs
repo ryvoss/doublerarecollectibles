@@ -12,20 +12,27 @@ await build({ stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import Actions from './src/client/components/ShowSaleActions';
+import AdminQueryProvider from './src/client/queries/AdminQueryProvider';
+import { adminQuery } from './src/client/queries/adminQueries';
+import { useQuery } from '@tanstack/react-query';
 import './src/App.css';
 window.React = React;
 window.requests = []; window.refreshes = 0; window.rejectSave = false;
-window.addEventListener('business-data-changed', () => refreshes++);
 window.fetch = async (url, init = {}) => {
   const method = init.method || 'GET';
   requests.push({url, method, body: init.body ? JSON.parse(init.body) : null});
   if (url === '/api/auth/csrf') return Response.json({csrfToken:'a'.repeat(40)});
+  if (url === '/api/sales' && method === 'GET') {
+    refreshes = requests.filter(request => request.url === url).length - 1;
+    return Response.json([]);
+  }
   if (url === '/api/products') return Response.json([{id:1,name:'Gem Box',active:true,sellable:true,type:'SEALED',unitType:'BOX'}, {id:2,name:'Other Box',active:true,sellable:true,type:'SEALED',unitType:'BOX'}]);
   if (method !== 'GET') return rejectSave ? Response.json({error:'This sale cannot be edited because the Show has been finalized.'},{status:409}) : Response.json({ok:true});
   return Response.json({revision:'b'.repeat(64),sale:{saleNumber:'SALE-0001',paymentMethod:'CASH',notes:'Original notes',lines:[{productId:1,quantity:2,unitSalePrice:'75.00',product:{name:'Gem Box'}}]}});
 };
 const root = createRoot(document.getElementById('root'));
-window.mount = locked => root.render(<Actions saleId={1} locked={locked}/>);
+function SalesObserver() { useQuery(adminQuery.sales()); return null; }
+window.mount = locked => root.render(<AdminQueryProvider><SalesObserver/><Actions saleId={1} locked={locked}/></AdminQueryProvider>);
 window.change = (selector, value) => {
   const element = document.querySelector(selector);
   const prototype = element.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -91,5 +98,5 @@ try {
   await call("Input.dispatchKeyEvent", {type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
   await waitFor("!document.querySelector('dialog')");
   await evaluate("mount(true)"); await waitFor("document.body.textContent.includes('Locked') && !document.querySelector('summary')");
-  console.log(JSON.stringify({result:"PASS", checks:["prefill","review","PATCH payload","delete confirmation/cancel","DELETE payload","refresh event","409 feedback","focus restore","Escape","finalized lock","375/1440 dialog bounds"],artifacts:output,databaseAccess:false}));
+  console.log(JSON.stringify({result:"PASS", checks:["prefill","review","PATCH payload","delete confirmation/cancel","DELETE payload","targeted Sales refresh","409 feedback","focus restore","Escape","finalized lock","375/1440 dialog bounds"],artifacts:output,databaseAccess:false}));
 } finally { socket?.close(); browser.kill(); await new Promise(resolve => server.close(resolve)); }

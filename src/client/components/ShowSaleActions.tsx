@@ -1,3 +1,6 @@
+import { useAdminInvalidation } from "../queries/queryClient";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { adminFetch } from "../adminFetch";
@@ -5,7 +8,6 @@ import { inputStyle } from "./uiStyles";
 
 type Line = { productId: number; quantity: number; unitSalePrice: string; product: { name: string } };
 type Context = { revision: string; sale: { saleNumber: string; paymentMethod: string; notes: string | null; lines: Line[] } };
-type Product = { id: number; name: string; active: boolean; sellable: boolean; type: string; unitType: string };
 const money = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 export default function ShowSaleActions({ saleId, locked }: { saleId: number; locked: boolean }) {
@@ -26,9 +28,11 @@ export default function ShowSaleActions({ saleId, locked }: { saleId: number; lo
 }
 
 function CorrectionDialog({ saleId, mode, close }: { saleId: number; mode: "edit" | "delete"; close: () => void }) {
+  const invalidate = useAdminInvalidation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [context, setContext] = useState<Context | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
+  const catalog = useQuery({ ...adminQuery.products(), enabled: mode === "edit" });
+  const products = (catalog.data ?? []).filter(product => product.active && product.sellable && product.type === "SEALED" && product.unitType !== "CASE");
   const [lines, setLines] = useState<Line[]>([]);
   const [payment, setPayment] = useState("CASH");
   const [notes, setNotes] = useState("");
@@ -50,12 +54,6 @@ function CorrectionDialog({ saleId, mode, close }: { saleId: number; mode: "edit
         const response = await adminFetch(`/api/sales/${saleId}/correction`, { signal: controller.signal });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error ?? "Sale could not be loaded.");
-        if (mode === "edit") {
-          const productResponse = await adminFetch("/api/products", { signal: controller.signal });
-          if (!productResponse.ok) throw new Error("Product options could not be loaded.");
-          const options: Product[] = await productResponse.json();
-          if (!controller.signal.aborted) setProducts(options.filter(product => product.active && product.sellable && product.type === "SEALED" && product.unitType !== "CASE"));
-        }
         if (!controller.signal.aborted) {
           setContext(body); setLines(body.sale.lines); setPayment(body.sale.paymentMethod); setNotes(body.sale.notes ?? "");
         }
@@ -76,15 +74,17 @@ function CorrectionDialog({ saleId, mode, close }: { saleId: number; mode: "edit
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Sale correction failed.");
       close();
-      window.dispatchEvent(new Event("business-data-changed"));
+      invalidate("sales", "inventory", "funds", "accounting", "position", "shows", "recommendations");
     } catch (error) { setError(error instanceof Error ? error.message : "Sale correction failed."); setSaving(false); }
   }
   function update(index: number, change: Partial<Line>) { setLines(current => current.map((line, i) => i === index ? { ...line, ...change } : line)); }
   return createPortal(<dialog ref={dialog} aria-labelledby="show-sale-correction-title" className="modal-surface show-sale-correction" style={{ width: "min(640px, calc(100vw - 32px))", maxHeight: "85vh", overflowY: "auto", color: "inherit", background: "#191a20", border: "1px solid #393a41", borderRadius: 12, padding: 24 }} onCancel={event => { event.preventDefault(); if (!saving) close(); }}>
     <h2 id="show-sale-correction-title">{mode === "delete" ? "Delete Sale?" : review ? "Review Sale Changes" : "Edit Sale"}</h2>
     {error && <p role="alert">{error}</p>}
+    {catalog.error && mode === "edit" && <p role="alert">{catalog.error.message} <button type="button" onClick={() => void catalog.refetch()}>Retry</button></p>}
     {!context && !error && <p role="status">Loading sale…</p>}
-    {context && <form onSubmit={event => { event.preventDefault(); if (mode === "edit" && !review) setReview(true); else void save(); }}>
+    {mode === "edit" && context && catalog.isPending && <p role="status">Loading product options...</p>}
+    {context && (mode === "delete" || catalog.data) && <form onSubmit={event => { event.preventDefault(); if (mode === "edit" && !review) setReview(true); else void save(); }}>
       <p>{context.sale.saleNumber} · Show association and sale date stay fixed.</p>
       {mode === "delete" ? <>
         {context.sale.lines.map((line, index) => <p key={index}>{line.product.name} · Qty {line.quantity} · {money(line.quantity * Number(line.unitSalePrice))}</p>)}

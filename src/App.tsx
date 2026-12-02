@@ -1,8 +1,11 @@
-import { affectsBusinessResource, useLatestRead } from "./client/businessRefresh";
+import type { InventorySummaryItem as InventoryItem } from "./client/queries/adminTypes";
+import AdminQueryProvider from "./client/queries/AdminQueryProvider";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminQuery } from "./client/queries/adminQueries";
+import { setConfirmedAdminData, useAdminInvalidation } from "./client/queries/queryClient";
 import AccountingPage from "./client/pages/AccountingPage";
 import { adminFetch } from "./client/adminFetch";
 import {
-  useEffect,
   useState,
 } from "react";
 import ProductModal from "./client/components/ProductModal";
@@ -36,22 +39,6 @@ type Page =
   | "publicSite";
 
 type Product = CatalogProduct;
-
-type InventoryItem = {
-  productId: number;
-  itemId: string;
-  productName: string;
-  unitsReceived: number;
-  unitsSold: number;
-  unitsOnHand: number;
-  inventoryValue: string | number;
-  expectedSalePrice: string | number | null;
-  retailValue: string | number;
-  potentialGrossProfit: string | number;
-  potentialGrossMargin: number;
-  batchCount: number;
-};
-
 
 type ApiStatus =
   | "loading"
@@ -129,19 +116,12 @@ function App() {
     useState<Page>("dashboard");
   const [accountingReference,setAccountingReference] = useState<{source:string;id:number}|null>(null);
 
-  const [apiStatus, setApiStatus] =
-    useState<ApiStatus>("loading");
-
-  const [inventory, setInventory] =
-    useState<InventoryItem[] | null>(null);
-
-
-
-  const [dashboardLoading, setDashboardLoading] =
-    useState(true);
-
-  const [dashboardError, setDashboardError] =
-    useState<string | null>(null);
+  const inventoryQuery = useQuery({ ...adminQuery.inventory(), enabled: activePage === "dashboard" });
+  const inventory = inventoryQuery.data ?? null;
+  const dashboardLoading = inventoryQuery.isFetching;
+  const dashboardError = inventoryQuery.error?.message ?? null;
+  const apiStatus: ApiStatus = dashboardError ? "offline" : inventory ? "online" : "loading";
+  const retryInventory = () => void inventoryQuery.refetch();
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function logout() {
@@ -152,7 +132,7 @@ function App() {
       if (!response.ok && response.status !== 401) {
         throw new Error("Logout failed");
       }
-      window.location.assign("/admin/login");
+      // The transport ends the authenticated boundary after confirmed logout.
     } catch (error) {
       console.error("Admin logout failed:", error);
       setLoggingOut(false);
@@ -173,47 +153,6 @@ function App() {
     navigation.find(
       (item) => item.id === activePage
     ) ?? navigation[0];
-
-  const [inventoryRetry, setInventoryRetry] = useState(0);
-  const retryInventory = () => setInventoryRetry(value => value + 1);
-
-  useEffect(() => {
-    if (activePage !== "dashboard") return;
-    const subscription = new AbortController();
-    let current: AbortController | undefined;
-    async function loadInventory() {
-      current?.abort();
-      const request = new AbortController();
-      current = request;
-      setDashboardLoading(true);
-      setDashboardError(null);
-      try {
-        const response = await adminFetch("/api/inventory", { signal: request.signal });
-        if (!response.ok) throw new Error("Inventory data could not be refreshed.");
-        const data = await response.json() as InventoryItem[];
-        if (!request.signal.aborted) {
-          setInventory(data);
-          setApiStatus("online");
-        }
-      } catch (error) {
-        if (!request.signal.aborted) {
-          setDashboardError(error instanceof Error ? error.message : "Inventory unavailable.");
-          setApiStatus("offline");
-        }
-      } finally {
-        if (!request.signal.aborted) setDashboardLoading(false);
-      }
-    }
-    void loadInventory();
-    const refresh = (event: Event) => {
-      if (affectsBusinessResource(event, "inventory")) void loadInventory();
-    };
-    window.addEventListener("business-data-changed", refresh, { signal: subscription.signal });
-    return () => {
-      subscription.abort();
-      current?.abort();
-    };
-  }, [activePage, inventoryRetry]);
 
   return (
     <div className="app-shell">
@@ -563,82 +502,32 @@ function CommandAction({icon, title, detail, onClick}: {
 // ---------------------------------------------------------
 
 function ProductsPage() {
-  const [products, setProducts] =
-    useState<Product[]>([]);
-
-  const [loading, setLoading] =
-    useState(true);
-
-  const [error, setError] =
-    useState<string | null>(null);
-
-  const [actionError, setActionError] =
-    useState<string | null>(null);
-
-  const [showAddProduct, setShowAddProduct] =
-    useState(false);
-
-  const [editingProduct, setEditingProduct] =
-    useState<Product | null>(null);
-
-  const [openMenuId, setOpenMenuId] =
-    useState<number | null>(null);
-
-  const [filter, setFilter] =
-    useState<ProductFilter>("active");
-
-  const catalogRead = useLatestRead();
-  const [catalogReady, setCatalogReady] = useState(false);
+  const invalidate = useAdminInvalidation();
+  const catalog = useQuery(adminQuery.products());
+  const products = catalog.data ?? [];
+  const loading = catalog.isFetching;
+  const error = catalog.error?.message;
+  const catalogReady = catalog.data !== undefined;
+  const client = useQueryClient();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [showAddProduct, setShowAddProduct] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [filter, setFilter] = useState<ProductFilter>("active");
   const [updatingProduct, setUpdatingProduct] = useState<number | null>(null);
 
-  function applyProduct(product: Product) {
-    setProducts(current => [product, ...current.filter(item => item.id !== product.id)]
+  function loadProducts() {
+    void catalog.refetch();
+  }
+
+  function applyProduct(product: Product, refreshCatalog = false) {
+    const { queryKey } = adminQuery.products();
+
+    setConfirmedAdminData(client, queryKey, current => [product, ...(current ?? []).filter(item => item.id !== product.id)]
       .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)));
+    void client.invalidateQueries({ queryKey: adminQuery.listings().queryKey, exact: true });
+    if (refreshCatalog) void client.invalidateQueries({ queryKey, exact: true });
   }
-
-  async function loadProducts() {
-    catalogRead.current?.abort();
-    const request = new AbortController();
-    catalogRead.current = request;
-    try {
-      setLoading(true);
-      setError(null);
-
-      const response = await adminFetch(
-        "/api/products", { signal: request.signal }
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          "Products could not be loaded."
-        );
-      }
-
-      const data = await response.json() as Product[];
-      if (!request.signal.aborted) {
-        setProducts(data);
-        setCatalogReady(true);
-      }
-    } catch (error) {
-      if (request.signal.aborted) return;
-      console.error(
-        "Product loading error:",
-        error
-      );
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Products could not be loaded."
-      );
-    } finally {
-      if (!request.signal.aborted) setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadProducts();
-  }, []);
 
   const activeProducts =
     products.filter(
@@ -696,6 +585,7 @@ function ProductsPage() {
       }
 
       applyProduct(await response.json() as Product);
+      invalidate("inventory", "recommendations", "position");
     } catch (error) {
       console.error(
         "Product status update error:",
@@ -1116,8 +1006,7 @@ function ProductsPage() {
           }
           onSaved={saved => {
             setShowAddProduct(false);
-            applyProduct(saved);
-            if (saved.unitType === "CASE") void loadProducts();
+            void applyProduct(saved, saved.unitType === "CASE");
           }}
         />
       )}
@@ -1132,13 +1021,18 @@ function ProductsPage() {
           }
           onSaved={saved => {
             setEditingProduct(null);
-            applyProduct(saved);
-            if (saved.unitType === "CASE" || editingProduct.unitType === "CASE") void loadProducts();
+            void applyProduct(saved, saved.unitType === "CASE" || editingProduct.unitType === "CASE");
+            if (saved.unitType === "CASE" || saved.name !== editingProduct.name
+              || saved.expectedSalePrice !== editingProduct.expectedSalePrice || saved.sellable !== editingProduct.sellable
+              || saved.type !== editingProduct.type || saved.unitType !== editingProduct.unitType
+              || saved.defaultPackPrice !== editingProduct.defaultPackPrice || saved.packDisplayName !== editingProduct.packDisplayName
+              || saved.packsPerBox !== editingProduct.packsPerBox) invalidate("inventory", "recommendations", "position");
           }}
           onImageChanged={(productId, imageUrl) => {
-            setProducts((current) => current.map((product) =>
+            setConfirmedAdminData(client, adminQuery.products().queryKey, current => current?.map(product =>
               product.id === productId ? { ...product, imageUrl } : product
             ));
+            void client.invalidateQueries({ queryKey: adminQuery.listings().queryKey });
             setEditingProduct((current) => current?.id === productId
               ? { ...current, imageUrl }
               : current);
@@ -1423,4 +1317,6 @@ function PagePlaceholder({
   );
 }
 
-export default App;
+export default function AdminApp() {
+  return <AdminQueryProvider><App /></AdminQueryProvider>;
+}

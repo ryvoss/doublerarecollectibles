@@ -1,4 +1,7 @@
-import { affectsBusinessResource, notifyBusinessChange, useLatestRead } from "../businessRefresh";
+import type { FundsSummary } from "../queries/adminTypes";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
+import { useAdminInvalidation } from "../queries/queryClient";
 import { adminFetch } from "../adminFetch";
 import { inputStyle, secondaryButtonStyle } from "./uiStyles";
 import {
@@ -39,15 +42,6 @@ type FundEntryType =
   | "PACK_SHOW_REVENUE"
   | "PERSONAL_CONTRIBUTION"
   | "MANUAL_ADJUSTMENT";
-
-type FundsSummary = {
-  sealedBalance: string | number;
-  singlesBalance: string | number;
-  singlesCashBalance: string | number;
-  singlesDigitalBalance: string | number;
-  singlesUnallocatedBalance: string | number;
-  totalBusinessFunds: string | number;
-};
 
 type FundEntry = {
   id: number;
@@ -234,24 +228,11 @@ function FundsPanel({
   openAddFundsSignal = 0,
   onAddFundsClosed,
 }: FundsPanelProps) {
-  const [
-    summary,
-    setSummary,
-  ] = useState<FundsSummary | null>(
-    null
-  );
-
-  const [
-    loading,
-    setLoading,
-  ] = useState(true);
-
-  const [
-    error,
-    setError,
-  ] = useState<string | null>(
-    null
-  );
+  const balances = useQuery(adminQuery.funds());
+  const summary = balances.data ?? null;
+  const loading = balances.isFetching;
+  const error = balances.error?.message ?? null;
+  const loadSummary = () => void balances.refetch();
 
   const [
     showActivity,
@@ -263,22 +244,11 @@ function FundsPanel({
     setShowAddFunds,
   ] = useState(false);
 
-  const [
-    entries,
-    setEntries,
-  ] = useState<FundEntry[]>([]);
-
-  const [
-    entriesLoading,
-    setEntriesLoading,
-  ] = useState(false);
-
-  const [
-    entriesError,
-    setEntriesError,
-  ] = useState<string | null>(
-    null
-  );
+  const activity = useQuery({ ...adminQuery.entries<FundEntry[]>(), enabled: showActivity });
+  const entries = activity.data ?? [];
+  const entriesLoading = activity.isFetching;
+  const entriesError = activity.error?.message ?? null;
+  const loadEntries = () => void activity.refetch();
 
   // Open the same Add Funds modal from the Command Center quick action.
   // Using a numeric signal means the action can be triggered repeatedly.
@@ -293,118 +263,8 @@ function FundsPanel({
     onAddFundsClosed?.();
   }
 
-  // -------------------------------------------------------
-  // LOAD CURRENT BALANCES
-  // -------------------------------------------------------
-
-  const summaryRead = useLatestRead();
-  const entriesRead = useLatestRead();
-
-  async function loadSummary() {
-    summaryRead.current?.abort();
-    const request = new AbortController();
-    summaryRead.current = request;
-    try {
-      setLoading(true);
-      setError(null);
-
-      const response =
-        await adminFetch(
-          "/api/funds/summary", { signal: request.signal }
-        );
-
-      if (!response.ok) {
-        throw new Error(
-          "Funds could not be loaded."
-        );
-      }
-
-      const data =
-        await response.json();
-
-      if (!request.signal.aborted) setSummary(data);
-    } catch (error) {
-      if (request.signal.aborted) return;
-      console.error(
-        "Funds summary loading error:",
-        error
-      );
-
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Funds could not be loaded."
-      );
-    } finally {
-      if (!request.signal.aborted) setLoading(false);
-    }
-  }
-
-  // -------------------------------------------------------
-  // LOAD FUND ACTIVITY
-  // -------------------------------------------------------
-
-  async function loadEntries() {
-    entriesRead.current?.abort();
-    const request = new AbortController();
-    entriesRead.current = request;
-    try {
-      setEntriesLoading(true);
-      setEntriesError(null);
-
-      const response =
-        await adminFetch(
-          "/api/funds/entries", { signal: request.signal }
-        );
-
-      if (!response.ok) {
-        throw new Error(
-          "Fund activity could not be loaded."
-        );
-      }
-
-      const data =
-        await response.json();
-
-      if (!request.signal.aborted) setEntries(data);
-    } catch (error) {
-      if (request.signal.aborted) return;
-      console.error(
-        "Fund activity loading error:",
-        error
-      );
-
-      setEntriesError(
-        error instanceof Error
-          ? error.message
-          : "Fund activity could not be loaded."
-      );
-    } finally {
-      if (!request.signal.aborted) setEntriesLoading(false);
-    }
-  }
-
-  useEffect(() => { void loadSummary(); }, []);
-
-  useEffect(() => {
-    function refresh(event: Event) {
-      if (!affectsBusinessResource(event, "funds")) return;
-      void loadSummary();
-      if (showActivity) void loadEntries();
-    }
-    window.addEventListener("business-data-changed", refresh);
-    return () => window.removeEventListener("business-data-changed", refresh);
-  }, [showActivity]);
-
-  function openActivity() {
-    setShowActivity(true);
-    void loadEntries();
-  }
-
-  function closeActivity() {
-    entriesRead.current?.abort();
-    setShowActivity(false);
-  }
+  function openActivity() { setShowActivity(true); }
+  function closeActivity() { setShowActivity(false); }
 
   // -------------------------------------------------------
   // LOADING STATE
@@ -469,7 +329,6 @@ function FundsPanel({
           <button
             type="button"
             onClick={() => {
-              setLoading(true);
               loadSummary();
             }}
             style={{
@@ -1166,6 +1025,7 @@ function AddFundsModal({
 }: {
   onClose: () => void;
 }) {
+  const invalidate = useAdminInvalidation();
   const [
     form,
     setForm,
@@ -1434,7 +1294,7 @@ function AddFundsModal({
         );
       }
 
-      notifyBusinessChange("funds", "accounting", "position");
+      invalidate("funds", "accounting", "position");
 
       onClose();
     } catch (error) {

@@ -1,6 +1,7 @@
-import { adminFetch } from "../adminFetch";
+import { useQuery } from "@tanstack/react-query";
+import { adminQuery } from "../queries/adminQueries";
 import { controlStyle } from "../components/uiStyles";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 type ProductPerformance = {
   productId: number;
@@ -27,34 +28,14 @@ type SortField = "unitsSold" | "revenue" | "cogs" | "grossProfit" | "grossMargin
 const money = (value: number) => new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"}).format(value);
 const percent = (value: number) => new Intl.NumberFormat("en-US", {style: "percent", maximumFractionDigits: 1}).format(value);
 
-export default function ProductProfitability({refresh}: {refresh: number}) {
-  const [data, setData] = useState<PerformanceResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
+export default function ProductProfitability() {
+  const report = useQuery(adminQuery.profitability<PerformanceResponse>());
+  const data = report.data;
+  const loading = report.isFetching;
+  const error = report.error?.message;
   const [search, setSearch] = useState("");
   const [includeUnsold, setIncludeUnsold] = useState(false);
   const [sortBy, setSortBy] = useState<SortField>("grossProfit");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const response = await adminFetch("/api/sales/product-performance", {signal: controller.signal});
-        if (!response.ok) throw new Error("Product profitability could not be loaded.");
-        const result: PerformanceResponse = await response.json();
-        if (!controller.signal.aborted) setData(result);
-      } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Product profitability could not be loaded.");
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [refresh, retry]);
 
   const query = search.trim().toLowerCase();
   const products = (data?.products ?? []).filter((product) =>
@@ -70,10 +51,12 @@ export default function ProductProfitability({refresh}: {refresh: number}) {
   return <section className="panel" style={{marginTop: "24px"}}>
     <div className="panel-header">
       <div><h3>Product Profitability</h3><p>All-time sealed sales, including inactive products. Uses historical sale values and FIFO costs.</p></div>
-      <button type="button" disabled={loading} style={controlStyle} onClick={() => setRetry((value) => value + 1)}>Refresh Report</button>
+      <button type="button" disabled={loading} style={controlStyle} onClick={() => void report.refetch()}>Refresh Report</button>
     </div>
     <div style={{padding: "20px"}}>
-      {loading ? <p role="status">Loading profitability...</p> : error ? <p role="alert">{error}</p> : data && <>
+      {loading && <p role="status">{data ? "Refreshing profitability..." : "Loading profitability..."}</p>}
+      {error && <p role="alert">{error}</p>}
+      {data && <>
         <div style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "14px", marginBottom: "20px"}}>
           <Ranking label="Best Seller" product={data.rankings.bestSeller} value={data.rankings.bestSeller ? `${data.rankings.bestSeller.unitsSold} units sold` : "No eligible sales"} />
           <Ranking label="Highest Gross Profit" product={data.rankings.highestGrossProfit} value={data.rankings.highestGrossProfit ? money(data.rankings.highestGrossProfit.grossProfit) : "No eligible sales"} />
