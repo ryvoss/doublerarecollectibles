@@ -1724,8 +1724,23 @@ tbody > tr + tr { border-top: 1px solid var(--border); }
 .orders-correction-blocked { flex-basis: 100%; color: #d6a3a8; font-size: 12px; }
 .orders-corrected-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 3px 8px; border: 1px solid rgba(214, 178, 94, .34); border-radius: 999px; background: rgba(214, 178, 94, .1); color: #e5c77a; font-size: 11px; font-weight: 750; }
 .orders-corrected-badge.is-button { cursor: pointer; }
-.orders-correction-modal, .orders-correction-history { width: min(1120px, calc(100vw - 32px)); max-height: min(900px, calc(100vh - 32px)); overflow: hidden; }
-.orders-correction-body { display: grid; gap: 20px; padding: 22px; overflow-y: auto; }
+.orders-correction-modal, .orders-correction-history {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 100%);
+  max-height: min(900px, calc(100dvh - 36px));
+  overflow: hidden;
+}
+.orders-correction-body {
+  display: grid;
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 20px;
+  padding: 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .orders-correction-body section { display: grid; gap: 14px; }
 .orders-correction-body h3 { margin: 0; font-size: 15px; }
 .orders-correction-grid, .orders-correction-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -1746,13 +1761,15 @@ tbody > tr + tr { border-top: 1px solid var(--border); }
 .inventory-correction-history small, .inventory-correction-history span { color: #96979e; font-size: 12px; }
 
 @media (max-width: 760px) {
+  .orders-correction-modal, .orders-correction-history { max-height: 100dvh; }
   .orders-correction-grid, .orders-correction-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .orders-correction-lines > label { grid-template-columns: 1fr; }
   .orders-correction-history-card > header { flex-direction: column; }
 }
 
 @media (max-width: 480px) {
-  .orders-correction-modal, .orders-correction-history { width: 100vw; max-height: 100vh; }
+  .orders-correction-modal, .orders-correction-history { border-radius: 0; }
+  .orders-correction-body { padding: 16px; }
   .orders-correction-grid, .orders-correction-summary { grid-template-columns: 1fr; }
 }
 
