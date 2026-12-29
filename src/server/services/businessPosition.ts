@@ -68,7 +68,11 @@ export async function calculateBusinessPosition(database: Pick<typeof prisma, "$
   const [fundGroups, products, visits, credits] = await Promise.all([
     tx.fundEntry.groupBy({ by: ["source"], _sum: { amount: true } }),
     tx.product.findMany({
-      where: { active: true, sellable: true },
+      where: { OR: [
+        { active: true, sellable: true },
+        { inventoryBatches: { some: {} } },
+        { packPoolsAsSource: { some: { OR: [{ packsRemaining: { gt: 0 } }, { remainingCostBasis: { not: 0 } }] } } },
+      ] },
       select: {
         expectedSalePrice: true,
         inventoryBatches: { select: { quantityPurchased: true, quantityReceived: true, quantitySold: true, quantityConverted: true, landedCost: true, landedUnitCost: true, saleAllocations: { select: { totalCost: true } }, packPoolAllocations: { select: { totalCost: true } } } },

@@ -929,7 +929,7 @@ function ProductsPage() {
                           {product.publicVisible && (
                             <span>
                               {product.publicPrice === null
-                                ? product.expectedSalePrice === null
+                                ? product.useExpectedPriceFallback === false || product.expectedSalePrice === null
                                   ? "No price"
                                   : `${money(product.expectedSalePrice)} fallback`
                                 : money(product.publicPrice)}

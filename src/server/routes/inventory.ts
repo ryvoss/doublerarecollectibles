@@ -10,7 +10,42 @@ import {
   splitRemainingBatchCost,
 } from "../services/inventoryCost";
 
+import { isValidPublicMoney } from "../../shared/publicInventory";
+
 const router = Router();
+
+router.patch("/:productId/expected-sale-price", async (req, res) => {
+  const productId = Number(req.params.productId);
+  const { expectedSalePrice, previousPrice } = req.body ?? {};
+  const valid = (value: unknown) => value === null || (typeof value === "number" && isValidPublicMoney(value));
+  if (!Number.isSafeInteger(productId) || productId <= 0 || !valid(expectedSalePrice) ||
+      !valid(previousPrice) || Object.keys(req.body).length !== 2) {
+    return res.status(400).json({ error: "Enter a nonnegative price with up to two decimals or clear it." });
+  }
+  try {
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { publicPrice: true, useExpectedPriceFallback: true, expectedSalePrice: true, type: true },
+    });
+    if (!product || product.type !== "SEALED") return res.status(404).json({ error: "Product unavailable." });
+    const current = product.expectedSalePrice === null ? null : Number(product.expectedSalePrice);
+    if (current !== expectedSalePrice) {
+      // Pin the legacy display price once. A previously blank listing must also stay blank.
+      const pin = product.publicPrice === null && product.useExpectedPriceFallback;
+      const result = await prisma.product.updateMany({
+        where: { id: productId, type: "SEALED", expectedSalePrice: previousPrice,
+          publicPrice: product.publicPrice, useExpectedPriceFallback: product.useExpectedPriceFallback },
+        data: { expectedSalePrice, useExpectedPriceFallback: false, ...(pin ? { publicPrice: product.expectedSalePrice } : {}) },
+      });
+      if (!result.count) return res.status(409).json({ error: "Price changed elsewhere. Refresh and retry." });
+    }
+    return res.json({ productId, expectedSalePrice });
+  } catch (error) {
+    logServerError("Expected sale price update failed", error);
+    return res.status(500).json({ error: "Could not save expected sale price." });
+  }
+});
+
 router.use(createReorderPointRouter(async (productId, reorderPoint) => {
   const result = await prisma.product.updateMany({
     where: { id: productId, active: true, sellable: true, type: "SEALED" },
@@ -23,13 +58,12 @@ router.use(createReorderPointRouter(async (productId, reorderPoint) => {
 // GET INVENTORY SUMMARY
 // ---------------------------------------------------------
 
-router.get("/", async (_req, res) => {
+router.get("/", async (req, res) => {
   try {
+    const includeOwned = req.query.scope === "owned";
+    const sellingCatalog = { active: true, sellable: true };
     const products = await prisma.product.findMany({
-      where: {
-        active: true,
-        sellable: true,
-      },
+      where: includeOwned ? { OR: [sellingCatalog, { inventoryBatches: { some: {} } }] } : sellingCatalog,
       include: {
         inventoryBatches: {
           include: {
@@ -77,10 +111,10 @@ router.get("/", async (_req, res) => {
       const expectedSalePrice =
         product.expectedSalePrice !== null
           ? Number(product.expectedSalePrice)
-          : 0;
+          : null;
 
       const retailValue =
-        unitsOnHand * expectedSalePrice;
+        unitsOnHand * (expectedSalePrice ?? 0);
 
       const potentialGrossProfit =
         retailValue - onHandInventoryValue;
@@ -95,6 +129,7 @@ router.get("/", async (_req, res) => {
         itemId: product.itemId,
         productName: product.name,
         productType: product.type,
+        catalogEligible: product.active && product.sellable,
         reorderPoint: product.reorderPoint,
         // Display average of remaining received stock, not a replacement for FIFO batch costs.
         unitCost: unitsOnHand > 0 ? Number((onHandInventoryValue / unitsOnHand).toFixed(2)) : null,
@@ -112,7 +147,7 @@ router.get("/", async (_req, res) => {
         onHandInventoryValue: Number(onHandInventoryValue.toFixed(2)),
         inboundInventoryValue: Number(inboundInventoryValue.toFixed(2)),
 
-        expectedSalePrice,
+        expectedSalePrice: includeOwned ? expectedSalePrice : expectedSalePrice ?? 0,
 
         retailValue: Number(
           retailValue.toFixed(2)
@@ -135,7 +170,10 @@ router.get("/", async (_req, res) => {
       };
     });
 
-    res.json(inventory);
+    // Keep catalog rows and any off-catalog batches that still carry units or basis.
+    res.json(includeOwned ? inventory.filter(item =>
+      item.catalogEligible || item.unitsOnHand !== 0 || item.unitsInbound !== 0 || item.inventoryValue !== 0
+    ) : inventory);
   } catch (error) {
     logServerError("Error retrieving inventory:", error);
 

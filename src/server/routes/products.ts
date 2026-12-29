@@ -176,6 +176,7 @@ router.get("/public-listings", async (_req, res) => {
         displayName: true,
         shortDescription: true,
         imageKey: true,
+        useExpectedPriceFallback: true,
         expectedSalePrice: true,
         publicPrice: true,
         compareAtPrice: true,
@@ -217,6 +218,7 @@ router.get("/public-listings", async (_req, res) => {
         shortDescription: product.shortDescription,
         imageUrl: productImageStorage.getPublicUrl(product.imageKey),
         stockStatus: publicAvailabilityForUnits(unitsAvailable, unitsInbound),
+        useExpectedPriceFallback: product.useExpectedPriceFallback,
         expectedSalePrice:
           product.expectedSalePrice === null
             ? null

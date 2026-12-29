@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Prisma } from "../../generated/prisma/client";
-import { aggregatePackInventory } from "./packInventory";
+import { aggregatePackInventory, listPackInventory } from "./packInventory";
 import type { PackInventoryPool } from "./packInventory";
 
 const source = {
@@ -47,4 +47,27 @@ test("pack inventory keeps missing derived-pack pricing explicit", () => {
   assert.equal(result[0].defaultPackPrice, null);
   assert.equal(result[0].expectedRetailValue, null);
   assert.equal(result[0].potentialGrossProfit, null);
+});
+
+test("owned pack reporting retains basis after the source Box is deactivated", async () => {
+  const box = { ...source };
+  const pool: PackInventoryPool = {
+    sourceBoxProductId: box.id, packDisplayName: "Gem 6 Pack", packsRemaining: 18,
+    remainingCostBasis: new Prisma.Decimal("75.28"), sourceBoxProduct: box,
+  };
+  const database = {
+    packPool: { findMany: async ({ where }: { where: object }) => {
+      if ("OR" in where) {
+        assert.deepEqual(where, { OR: [{ packsRemaining: { gt: 0 } }, { remainingCostBasis: { not: 0 } }] });
+        return [pool];
+      }
+      assert.deepEqual(where, { packsRemaining: { gt: 0 }, sourceBoxProduct: { active: true, sellable: true, unitType: "BOX" } });
+      return box.active ? [pool] : [];
+    } },
+  } as unknown as Parameters<typeof listPackInventory>[0];
+  const before = await listPackInventory(database, true);
+  box.active = false;
+  assert.equal(before[0].remainingCostBasis, 75.28);
+  assert.deepEqual(await listPackInventory(database, true), before);
+  assert.deepEqual(await listPackInventory(database), []);
 });

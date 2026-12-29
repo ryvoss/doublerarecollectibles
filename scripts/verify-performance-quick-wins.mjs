@@ -64,6 +64,16 @@ window.fetch = async (url, init = {}) => {
   if (url === '/api/products' && record.method === 'GET') return Response.json([{id:7,name:'Fixture Box',itemId:'BOX-7',type:'SEALED',unitType:'BOX',active:true,sellable:true,expectedSalePrice:20}]);
   if (url === '/api/orders' && record.method === 'POST') return Response.json({id:8,orderNumber:'ORD-0008',orderDate:'2026-11-01',status:'DRAFT',shippingCost:0,tariffCost:0,otherCost:0,adjustment:0});
   if (url === '/api/sales' && record.method === 'POST') return Response.json({id:9,saleNumber:'SALE-0009'});
+  if (url === '/api/inventory?scope=owned') return Response.json([
+    {...stockItem, catalogEligible:true, onHandInventoryValue:50, inboundInventoryValue:0},
+    {...stockItem, productId:8, itemId:'BOX-8', productName:'Retired Box', catalogEligible:false,
+      unitsOnHand:1, unitsInbound:1, inventoryValue:40, onHandInventoryValue:20, inboundInventoryValue:20, retailValue:30},
+  ]);
+  if (url === '/api/pack-pools/inventory?scope=owned') return Response.json([{
+    sourceBoxProductId:8, sourceBoxProductName:'Retired Box', itemId:'BOX-8', packDisplayName:'Retired Pack',
+    packsOnHand:3, remainingCostBasis:9, costPerPack:3, defaultPackPrice:4, expectedRetailValue:12,
+    potentialGrossProfit:3, potentialGrossMargin:0.25, poolCount:1,
+  }]);
   if (url === '/api/inventory') return window.failReference ? Response.json({error:'Reference fixture failure'}, {status:400}) : Response.json([stockItem]);
   if (record.method !== 'GET') return Response.json({ok:true});
   return Response.json([]);
@@ -308,15 +318,19 @@ try {
 
   await evaluate("requests=[]; [...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Inventory')).click()");
   await waitFor("document.querySelector('.inventory-page')?.textContent.includes('Fixture Box')");
+  assert.equal(await evaluate("document.querySelector('.inventory-page').textContent.includes('Retired Pack')"), true);
+  assert.equal(await evaluate("document.querySelector('.inventory-financial-summary').textContent.includes('$99.00')"), true);
+  assert.equal(await evaluate("[...document.querySelectorAll('.inventory-page tr')].find(row=>row.textContent.includes('Outside selling catalog')).textContent.includes('Break Down')"), false);
   assert.equal(await count("/api/inventory"), 0);
-  assert.equal(await count("/api/pack-pools/inventory"), 1);
+  assert.equal(await count("/api/inventory?scope=owned"), 1);
+  assert.equal(await count("/api/pack-pools/inventory?scope=owned"), 1);
   await evaluate("[...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Accounting')).click()");
   await waitFor("document.querySelector('.accounting-page')?.textContent.includes('Fixture ledger entry')");
   assert.equal(await evaluate("requests.filter(r=>r.url.startsWith('/api/accounting/ledger')).length"), 0);
   await evaluate("clock += 60000; [...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Inventory')).click()");
-  await waitFor("requests.some(r=>r.url==='/api/inventory')");
+  await waitFor("requests.filter(r=>r.url==='/api/inventory?scope=owned').length===2");
   assert.equal(await evaluate("document.querySelector('.inventory-page').textContent.includes('Fixture Box')"), true);
-  assert.equal(await count("/api/inventory"), 1);
+  assert.equal(await count("/api/inventory?scope=owned"), 2);
   console.log('PASS Phase 2: fresh navigation reuses data; stale navigation revalidates');
 
   await evaluate("mount('none'); history.replaceState({},'', '/admin'); holdFunds=true; fundsResponses=[]; mount('root')");

@@ -20,6 +20,7 @@ export type CatalogProduct = {
   quantityPerParent: number | null;
   sellable: boolean;
   active: boolean;
+  useExpectedPriceFallback?: boolean;
   expectedSalePrice: string | number | null;
   publicVisible: boolean;
   publicPrice: string | number | null;
@@ -664,7 +665,7 @@ export default function ProductModal({
                   onChange={(event) =>
                     updateForm("publicPrice", event.target.value)
                   }
-                  placeholder={form.expectedSalePrice || "0.00"}
+                  placeholder={product?.useExpectedPriceFallback === false ? "Not set" : form.expectedSalePrice || "0.00"}
                   style={{ ...inputStyle, paddingLeft: "28px" }}
                 />
               </div>

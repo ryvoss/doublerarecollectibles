@@ -101,6 +101,7 @@ router.get("/inventory", async (_req, res) => {
         publicPrice: true,
         compareAtPrice: true,
         priceUpdatedAt: true,
+        useExpectedPriceFallback: true,
         expectedSalePrice: true,
         featured: true,
         inventoryBatches: {

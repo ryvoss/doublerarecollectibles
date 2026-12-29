@@ -5,6 +5,7 @@ export type InventorySummaryItem = {
   itemId: string;
   productName: string;
   productType: "SEALED" | "SINGLE";
+  catalogEligible: boolean;
   unitsPurchased: number;
   unitsReceived: number;
   unitsInbound: number;
@@ -14,7 +15,7 @@ export type InventorySummaryItem = {
   inventoryValue: number;
   onHandInventoryValue: number;
   inboundInventoryValue: number;
-  expectedSalePrice: number;
+  expectedSalePrice: number | null;
   retailValue: number;
   potentialGrossProfit: number;
   potentialGrossMargin: number;

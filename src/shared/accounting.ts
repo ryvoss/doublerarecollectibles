@@ -3,8 +3,15 @@ export const paidFromLabels = { SEALED: "Sealed funds", SINGLES_CASH: "Singles C
 export type PaidFrom = keyof typeof paidFromLabels;
 export type ExpenseFacts = { date: string; description: string; category: string; amount: string; paidFrom: PaidFrom };
 export type Expense = ExpenseFacts & { id: number; version: number; voidedAt: string | null };
-export type LedgerRow = { id: string; sourceType: "SALE" | "ORDER" | "BUSINESS_EXPENSE" | "FUNDS"; sourceId: number; date: string; createdAt: string; type: string; description: string; category: string; amount: string; paymentMethod: string; referenceLabel: string; detail: string; expense?: Expense };
-export type AccountingReport = { rows: LedgerRow[]; summary: { revenue: string; cogs: string; grossProfit: string; expenses: string; netOperatingProfit: string; inventoryPurchases: string; inventoryCashPaid: string; netCashMovement: string }; from: string; to: string };
+export type LedgerRow = { id: string; sourceType: "SALE" | "ORDER" | "BUSINESS_EXPENSE" | "FUNDS" | "PACK_SALE"; sourceId: number; date: string; createdAt: string; type: string; description: string; category: string; amount: string; paymentMethod: string; referenceLabel: string; detail: string; expense?: Expense };
+export type PackAccounting = {
+  missingActuals: { snapshotId: number; label: string; date: string; packsSold: number; soldCost: string | null }[];
+  soldCostWithoutActuals: string;
+  giveawayCost: string;
+  damageCost: string;
+  reconciliationExceptions: { id: string; message: string }[];
+};
+export type AccountingReport = { rows: LedgerRow[]; summary: { revenue: string; cogs: string; grossProfit: string; expenses: string; netOperatingProfit: string; inventoryPurchases: string; inventoryCashPaid: string; netCashMovement: string }; pack: PackAccounting; from: string; to: string };
 export const ledgerTypes = ["Revenue", "Operating Expense", "Inventory Purchase", "Other Cash Movement"];
 export const accountingRanges = ["This Month", "Last Month", "This Year", "All Time", "Custom"] as const;
 export function validDate(value: unknown): value is string {

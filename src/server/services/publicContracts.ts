@@ -17,6 +17,7 @@ type PublicInventorySource = {
   publicPrice: unknown;
   compareAtPrice: unknown;
   priceUpdatedAt: Date | null;
+  useExpectedPriceFallback?: boolean;
   expectedSalePrice: unknown;
   featured: boolean;
   inventoryBatches: Array<{
@@ -40,7 +41,7 @@ export function toPublicInventoryItem(
     (total, batch) => total + batch.quantityPurchased - batch.quantityReceived,
     0,
   );
-  const displayPrice = product.publicPrice ?? product.expectedSalePrice;
+  const displayPrice = product.publicPrice ?? (product.useExpectedPriceFallback === false ? null : product.expectedSalePrice);
   const publicPrice = product.publicPrice === null ? null : Number(product.publicPrice);
   const compareAtPrice = product.compareAtPrice === null ? null : Number(product.compareAtPrice);
   return {

@@ -122,9 +122,9 @@ async function preparePackBreakdown(
   }
 }
 
-router.get("/inventory", async (_req, res) => {
+router.get("/inventory", async (req, res) => {
   try {
-    res.json(await listPackInventory(prisma));
+    res.json(await listPackInventory(prisma, req.query.scope === "owned"));
   } catch (error) {
     logServerError("Failed to load pack inventory:", error);
     res.status(500).json({ error: "Pack inventory could not be loaded." });

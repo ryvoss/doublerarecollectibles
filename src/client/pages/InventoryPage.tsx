@@ -2,12 +2,12 @@ import type { InventorySummaryItem as InventoryItem } from "../queries/adminType
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminQuery } from "../queries/adminQueries";
 import { setConfirmedAdminData, useAdminInvalidation } from "../queries/queryClient";
-import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, stockStatus, validReorderPoint } from "../../shared/inventoryOperations";
-import type { InventoryFilter, InventorySort } from "../../shared/inventoryOperations";
+import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, physicalStock, estimates, validReorderPoint } from "../../shared/inventoryOperations";
+import type { InventoryFilter, InventorySort, SheetColumn } from "../../shared/inventoryOperations";
 import "./InventoryPage.css";
 import { adminFetch } from "../adminFetch";
 import { controlStyle } from "../components/uiStyles";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, useRef } from "react";
 import type { ReactNode } from "react";
 import PublicListingManager from "../components/PublicListingManager";
 
@@ -69,9 +69,10 @@ type InventoryDetail = {
   }[];
 };
 
-const money = (value: number) => new Intl.NumberFormat("en-US", {
+const usd = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD",
-}).format(value);
+});
+const money = (value: number) => usd.format(value);
 
 export default function InventoryPage() {
   const invalidate = useAdminInvalidation();
@@ -85,10 +86,11 @@ export default function InventoryPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   const client = useQueryClient();
-  const inventory = useQuery(adminQuery.inventory());
-  const packs = useQuery(adminQuery.packInventory<PackInventoryItem[]>());
+  const inventory = useQuery(adminQuery.ownedInventory());
+  const packs = useQuery(adminQuery.ownedPackInventory<PackInventoryItem[]>());
   const batches = useQuery({ ...adminQuery.inventoryDetail<InventoryDetail>(selectedId), enabled: selectedId !== null });
   const items = (inventory.data ?? []).filter(item => item.productType === "SEALED");
+  const sellingItems = items.filter(item => item.catalogEligible);
   const packInventory = packs.data ?? [];
   const detail = batches.data ?? null;
   const detailError = batches.error?.message ?? null;
@@ -101,7 +103,7 @@ export default function InventoryPage() {
     if (selectedId !== null) void batches.refetch();
   }
 
-  const visibleItems = selectInventory(items, stockFilter, sort, search);
+  const visibleItems = selectInventory(stockFilter === "reorder" ? sellingItems : items, stockFilter, sort, search);
   // Sum monetary API values in cents; batch accounting remains on the backend.
   const totalValue = (items.reduce((sum, item) => sum + Math.round(item.inventoryValue * 100), 0) +
     packInventory.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0)) / 100;
@@ -110,6 +112,9 @@ export default function InventoryPage() {
   const totalInboundValue = items.reduce((sum, item) => sum + Math.round(item.inboundInventoryValue * 100), 0) / 100;
   const totalRetail = (items.reduce((sum, item) => sum + Math.round(item.retailValue * 100), 0) +
     packInventory.reduce((sum, item) => sum + Math.round((item.expectedRetailValue ?? 0) * 100), 0)) / 100;
+
+  const pricedCost = (items.reduce((sum, item) => sum + (item.expectedSalePrice == null ? 0 : Math.round(item.onHandInventoryValue * 100)), 0) +
+    packInventory.reduce((sum, item) => sum + (item.expectedRetailValue == null ? 0 : Math.round(item.remainingCostBasis * 100)), 0)) / 100;
 
   return (
     <div className="inventory-page">
@@ -124,62 +129,62 @@ export default function InventoryPage() {
       {message && <p className="inventory-success" role="status">{message}</p>}
       {loading && <p role="status">{ready ? "Refreshing inventory..." : "Loading inventory..."}</p>}
       {ready && <>
-        <div className="metric-grid inventory-metrics">
-          <Metric detail={`${items.filter((item) => item.unitsOnHand > 0).length} products in stock`} label="Units on Hand" value={String(items.reduce((sum, item) => sum + item.unitsOnHand, 0))} />
-          <Metric detail="Not yet physically received" label="Inbound Units" value={String(items.reduce((sum, item) => sum + item.unitsInbound, 0))} />
-          <Metric detail="Includes shortages not covered by inbound" label="Needs Reorder" value={String(items.filter(needsReorder).length)} />
-          <Metric detail="At or below reorder point with inbound units" label="Restock On The Way" value={String(items.filter(item => stockStatus(item) === "Restock On The Way").length)} />
-        </div>
         <details className="inventory-financial-summary"><summary>Inventory value and retail estimates</summary><div className="metric-grid inventory-metrics">
           <Metric detail="Received sealed stock and derived packs" label="On-Hand Inventory at Cost" value={money(totalOnHandValue)} />
           <Metric detail="Owned inventory still on the way" label="Inventory In Transit at Cost" value={money(totalInboundValue)} />
           <Metric detail="On hand + in transit" label="Total Owned Inventory Cost" value={money(totalValue)} />
-          <Metric detail="Estimate at current product prices" label="Expected Retail Value" value={money(totalRetail)} />
-          <Metric detail={totalRetail > 0 ? `${((totalRetail - totalOnHandValue) / totalRetail * 100).toFixed(1)}% potential margin` : "Margin unavailable without retail value"} label="Potential Gross Profit" value={money(totalRetail - totalOnHandValue)} />
+          <Metric detail="Priced on-hand products and packs only" label="Expected Retail Value" value={money(totalRetail)} />
+          <Metric detail={totalRetail > 0 ? `${((totalRetail - pricedCost) / totalRetail * 100).toFixed(1)}% potential margin` : "Margin unavailable without retail value"} label="Potential Gross Profit" value={money(totalRetail - pricedCost)} />
         </div></details>
         <section className="panel">
           <div className="panel-header inventory-toolbar">
             <input aria-label="Search inventory" placeholder="Search Item ID or product" value={search} onChange={(event) => setSearch(event.target.value)} style={controlStyle} />
-            <select aria-label="Sort inventory" value={sort} onChange={(event) => setSort(event.target.value as InventorySort)} style={controlStyle}>
-              <option value="onHandDesc">On Hand: High to Low</option><option value="onHandAsc">On Hand: Low to High</option>
-              <option value="name">Product Name: A to Z</option><option value="value">Inventory Value: High to Low</option>
-              <option value="priority">Reorder Priority</option>
+            <select className="stock-mobile-sort" aria-label="Sort inventory" style={controlStyle}
+              value={typeof sort === "object" ? sort.column + (sort.descending ? "-" : "+") : "quantity-"}
+              onChange={event => setSort({ column: event.target.value.slice(0, -1) as SheetColumn, descending: event.target.value.endsWith("-") })}>
+              {columns.map(([key, label]) => <Fragment key={key}>
+                <option value={key + "-"}>{label} (descending)</option><option value={key + "+"}>{label} (ascending)</option>
+              </Fragment>)}
             </select>
             <div className="inventory-quick-filters" role="group" aria-label="Stock filter">
-              {([["all", "All"], ["reorder", "Needs Reorder"], ["inbound", "Inbound"], ["out", "Out of Stock"]] as const).map(([value, label]) =>
-                <button type="button" key={value} aria-pressed={stockFilter === value} onClick={() => setStockFilter(value)}>{label}</button>)}
+              {([["stock", "In Stock"], ["all", "All"], ["reorder", "Needs Reorder"], ["out", "Out of Stock"], ["inbound", "Inbound"]] as const).map(([value, label]) =>
+                <button type="button" key={value} aria-pressed={stockFilter === value} onClick={() => setStockFilter(value)}>{label}{value === "reorder" && " (" + sellingItems.filter(needsReorder).length + ")"}</button>)}
             </div>
           </div>
-          <p className="inventory-caption">{visibleItems.length} of {items.length} products. Unit Cost is the average remaining on-hand cost. Inventory Value includes on-hand and inbound cost. Totals above include all products. Needs Reorder includes inbound shortages at or below the reorder point.</p>
+          <div className="inventory-caption">{visibleItems.length} of {items.length} products
+            <span data-stock="Plenty">Plenty</span><span data-stock="Low">Low</span>
+            <span data-stock="Dangerously Low">Dangerously low</span><span data-stock="Out of Stock">Out of stock</span>
+            <span>Reorder accounts for inbound units</span><span>Click a sale price to edit. Clear to unset.</span>
+          </div>
           {visibleItems.length === 0 ? <div className="empty-state"><strong>{items.length === 0 ? "No sealed inventory yet" : "No matching products"}</strong><p>{items.length === 0 ? "Create a sellable sealed product to start tracking stock." : "Try another search or stock filter."}</p></div> :
-            <Table headings={["Product", "On Hand", "Inbound", "Stock Status", "Unit Cost", "Inventory Value", "Actions"]}>
-              {visibleItems.map((item) => <Fragment key={item.productId}><tr className="expandable-row" onClick={(event) => {
-                if ((event.target as HTMLElement).closest("button, a, input, select, summary, details")) return;
-                if (selectedId !== item.productId) { setSelectedId(item.productId); }
-                else setSelectedId(null);
-              }} style={{background: selectedId === item.productId ? "#202025" : undefined}}>
-                <Cell label="Product"><strong>{item.productName}</strong><small className="inventory-item-id">{item.itemId}</small></Cell>
-                <Cell label="On Hand"><strong className="inventory-on-hand">{item.unitsOnHand}</strong></Cell>
-                <Cell label="Inbound">{item.unitsInbound}</Cell>
-                <Cell label="Stock Status"><span className={`inventory-operational-status${needsReorder(item) ? " needs-reorder" : ""}`}>{stockStatus(item)}</span>
-                  <small className="inventory-item-id">Reorder point: {item.reorderPoint}{item.unitsInbound > 0 && needsReorder(item) ? " - more stock needed" : ""}</small></Cell>
-                <Cell label="Unit Cost">{item.unitCost === null ? <span title="No received units on hand">&mdash;</span> : money(item.unitCost)}</Cell>
-                <Cell label="Inventory Value">{money(item.inventoryValue)}</Cell>
-                <Cell label="Actions"><details className="inventory-row-actions"><summary aria-label={`Actions for ${item.productName}`}>&hellip;</summary><div>
+            <div className="table-scroll"><table className="inventory-table">
+              <thead><tr>{columns.map(([column, label]) => {
+                const active = typeof sort === "object" ? sort.column === column : column === "quantity";
+                const descending = typeof sort === "object" ? sort.descending : true;
+                return <th key={column} aria-sort={active ? descending ? "descending" : "ascending" : "none"}>
+                  <button type="button" onClick={() => setSort({ column, descending: active ? !descending : column !== "product" })}>
+                    {label}{active && (descending ? " \u2193" : " \u2191")}
+                  </button>
+                </th>;
+              })}</tr></thead>
+              <tbody>{visibleItems.map((item) => <Fragment key={item.productId}>
+              <StockRow item={item} expanded={selectedId === item.productId}
+                toggle={() => setSelectedId(selectedId === item.productId ? null : item.productId)}>
+                <details className="inventory-row-actions"><summary aria-label={`Actions for ${item.productName}`}>&hellip;</summary><div>
                   <button type="button" aria-expanded={selectedId === item.productId} aria-controls={`inventory-batches-${item.productId}`} onClick={() => {
                     setSelectedId(selectedId === item.productId ? null : item.productId);
                   }}>{selectedId === item.productId ? "Hide batches" : `View batches (${item.batchCount})`}</button>
-                  <button type="button" onClick={() => setEditingReorder(item.productId)}>Edit reorder point</button>
-                  {item.unitType === "BOX" && <button type="button" disabled={item.unitsOnHand <= 0} onClick={() => { setMessage(null); setBreakdown(item); }}>Break Down</button>}
-                </div></details></Cell>
-              </tr>
+                  {item.catalogEligible && <button type="button" onClick={() => setEditingReorder(item.productId)}>Edit reorder point</button>}
+                  {item.catalogEligible && item.unitType === "BOX" && <button type="button" disabled={item.unitsOnHand <= 0} onClick={() => { setMessage(null); setBreakdown(item); }}>Break Down</button>}
+                </div></details>
+              </StockRow>
               {editingReorder === item.productId && <tr className="inventory-detail-row"><td colSpan={7}>
                 <ReorderPointEditor key={item.productId} item={item} onClose={() => setEditingReorder(null)} onSaved={(reorderPoint) => {
-                  const { queryKey } = adminQuery.inventory();
-
-                  setConfirmedAdminData(client, queryKey, current => current?.map(product =>
-                    product.productId === item.productId ? { ...product, reorderPoint } : product
-                  ));
+                  for (const { queryKey } of [adminQuery.inventory(), adminQuery.ownedInventory()]) {
+                    setConfirmedAdminData(client, queryKey, current => current?.map(product =>
+                      product.productId === item.productId ? { ...product, reorderPoint } : product
+                    ));
+                  }
                   setEditingReorder(null); setMessage(`Reorder point saved for ${item.productName}.`);
                   invalidate("recommendations");
                 }} />
@@ -222,7 +227,7 @@ export default function InventoryPage() {
                 </td>
               </tr>}
               </Fragment>)}
-            </Table>}
+            </tbody></table></div>}
         </section>
         <PackInventorySection items={packInventory} />
       </>}
@@ -250,15 +255,96 @@ function BatchValue({label, value}: {label: string; value: string}) {
   </div>;
 }
 
-function Table({headings, children}: {headings: string[]; children: ReactNode}) {
-  return <div className="table-scroll"><table className="inventory-table">
-    <thead><tr>{headings.map((heading) => <th key={heading} >{heading}</th>)}</tr></thead>
-    <tbody>{children}</tbody>
-  </table></div>;
-}
+const columns: [SheetColumn, string][] = [
+  ["product", "Product"], ["quantity", "Quantity"], ["cost", "Avg Landed Cost"],
+  ["price", "Expected Sale Price"], ["profit", "Profit / Unit"], ["margin", "Margin"], ["total", "Total Expected Profit"],
+];
 
-function Cell({children, label}: {children: ReactNode; label?: string}) {
-  return <td data-label={label}>{children}</td>;
+function StockRow({ item, expanded, toggle, children }: {
+  item: InventoryItem; expanded: boolean; toggle: () => void; children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const invalidate = useAdminInvalidation();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState("");
+  const editing = useRef(false);
+  const originalPrice = useRef<number | null>(null);
+  useEffect(() => {
+    if (status !== "Saved") return;
+    const timer = window.setTimeout(() => setStatus(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  const confirmed = item.expectedSalePrice ?? null;
+  const price = draft === null ? confirmed : draft.trim() === "" ? null : Number(draft);
+  const valid = draft === null || price === null || (Number.isFinite(price) && /^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(draft.trim()) && price >= 0 && price <= 99999999.99);
+  const { cost, profit, margin, total } = estimates(item, valid ? price : confirmed);
+  const condition = physicalStock(item);
+  const label = "Expected sale price for " + item.productName;
+  const amount = (value: number | null) => value === null ? "\u2014" : money(value);
+
+  async function commit() {
+    if (!editing.current) return;
+    editing.current = false;
+    if (!valid) { setDraft(null); setFailure("Use up to two decimals. Retry."); return; }
+    if (price === originalPrice.current || price === confirmed) { setDraft(null); return; }
+    setStatus("Saving...");
+    try {
+      const response = await adminFetch(`/api/inventory/${item.productId}/expected-sale-price`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedSalePrice: price, previousPrice: originalPrice.current }),
+      });
+      if (response.status === 409) invalidate("inventory", "products");
+      const result = await response.json();
+      if (!response.ok || result.expectedSalePrice !== price || result.productId !== item.productId) {
+        throw new Error(result.error ?? "Price not confirmed.");
+      }
+      for (const { queryKey } of [adminQuery.inventory(), adminQuery.ownedInventory()]) {
+        setConfirmedAdminData(client, queryKey, current => current?.map(row => {
+          if (row.productId !== item.productId) return row;
+          const retailValue = Math.round((price ?? 0) * 100) * row.unitsOnHand / 100;
+          const potentialGrossProfit = retailValue - row.onHandInventoryValue;
+          return { ...row, expectedSalePrice: price, retailValue, potentialGrossProfit,
+            potentialGrossMargin: retailValue ? potentialGrossProfit / retailValue : 0 };
+        }));
+      }
+      invalidate("products", "inventory", "position", "recommendations");
+      setStatus("Saved");
+    } catch (error) {
+      setStatus("");
+      setFailure(error instanceof Error ? error.message : "Save failed. Retry.");
+    } finally {
+      setDraft(null);
+    }
+  }
+
+  return <tr className="expandable-row" aria-selected={expanded} onClick={event => {
+    if (!(event.target as HTMLElement).closest("button, a, input, select, summary, details")) toggle();
+  }}>
+    <td data-label="Product"><div className="stock-product">{children}<div><strong>{item.productName}</strong>
+      <small className="inventory-item-id">{item.itemId}{!item.catalogEligible && " / Outside selling catalog"}
+        {item.unitsInbound > 0 && ` / ${item.unitsInbound} inbound`}</small></div></div></td>
+    <td data-label="Quantity"><strong className="inventory-on-hand" data-stock={condition}
+      title={`${condition}. Reorder point: ${item.reorderPoint}. ${item.catalogEligible && needsReorder(item) ? "Needs reorder" : ""}`}
+      aria-label={`${item.unitsOnHand} on hand, ${condition}`}>{item.unitsOnHand}</strong></td>
+    <td data-label="Avg Landed Cost">{amount(cost)}</td>
+    <td data-label="Expected Sale Price">{draft === null || status === "Saving..." ? <button className="stock-price" type="button" aria-label={label + ": " + (price === null ? "Unset" : money(price))}
+      disabled={status === "Saving..."} onClick={() => {
+        setFailure(""); setStatus(""); editing.current = true; originalPrice.current = confirmed; setDraft(confirmed?.toFixed(2) ?? "");
+      }}>{price === null ? "Set price" : money(price)}</button> :
+      <input className="stock-price" aria-label={label} inputMode="decimal" autoFocus onFocus={e => e.target.select()}
+        value={draft} aria-invalid={!valid} onChange={e => setDraft(e.target.value)} onBlur={() => void commit()}
+        onKeyDown={e => {
+          if (e.key === "Escape") { editing.current = false; setDraft(null); }
+          if (e.key === "Enter") { e.preventDefault(); void commit(); }
+        }} />}
+      {status && <small role="status">{status}</small>}
+      {failure && <small role="alert">{failure}</small>}
+    </td>
+    <td data-label="Profit / Unit" className={profit !== null && profit < 0 ? "loss" : ""}>{amount(profit)}</td>
+    <td data-label="Margin" className={margin !== null && margin < 0 ? "loss" : ""}>{margin === null ? "\u2014" : margin.toFixed(1) + "%"}</td>
+    <td data-label="Total Expected Profit" className={total !== null && total < 0 ? "loss" : ""}>{amount(total)}</td>
+  </tr>;
 }
 
 function inventoryCorrectionLabel(field: string) {

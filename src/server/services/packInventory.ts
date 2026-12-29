@@ -79,9 +79,11 @@ export function aggregatePackInventory(pools: PackInventoryPool[]) {
   }).sort((a, b) => a.packDisplayName.localeCompare(b.packDisplayName) || a.sourceBoxProductId - b.sourceBoxProductId);
 }
 
-export async function listPackInventory(database: PackInventoryDatabase) {
+export async function listPackInventory(database: PackInventoryDatabase, includeOwned = false) {
   const pools = await database.packPool.findMany({
-    where: {
+    where: includeOwned ? {
+      OR: [{ packsRemaining: { gt: 0 } }, { remainingCostBasis: { not: 0 } }],
+    } : {
       packsRemaining: { gt: 0 },
       sourceBoxProduct: { active: true, sellable: true, unitType: "BOX" },
     },

@@ -101,6 +101,37 @@ test("Business Health preserves current valuation and upserts the same local cal
   assert.equal(upserts[1].update.sealedInventoryInboundCost, "25.00");
 });
 
+test("Business Health retains sealed and transferred pack basis when a catalog product is deactivated", async () => {
+  const product = {
+    active: true, expectedSalePrice: 40, defaultPackPrice: 6,
+    inventoryBatches: [{ quantityPurchased: 3, quantityReceived: 2, quantitySold: 0,
+      quantityConverted: 1, landedCost: 90, landedUnitCost: 30,
+      saleAllocations: [], packPoolAllocations: [{ totalCost: 30 }] }],
+    packPoolsAsSource: [{ packsRemaining: 4, remainingCostBasis: 20 }],
+  };
+  const tx = {
+    fundEntry: { groupBy: async () => [] },
+    product: { findMany: async ({ where }: { where: object }) => {
+      assert.deepEqual(where, { OR: [
+        { active: true, sellable: true },
+        { inventoryBatches: { some: {} } },
+        { packPoolsAsSource: { some: { OR: [{ packsRemaining: { gt: 0 } }, { remainingCostBasis: { not: 0 } }] } } },
+      ] });
+      return [product];
+    } },
+    showVisit: { findMany: async () => [] },
+    supplierCredit: { aggregate: async () => ({ _sum: { remainingAmount: null } }) },
+  };
+  const database = {
+    $transaction: async (run: (fixture: typeof tx) => Promise<unknown>) => run(tx),
+  } as unknown as NonNullable<Parameters<typeof calculateBusinessPosition>[0]>;
+  const before = await calculateBusinessPosition(database);
+  product.active = false;
+  const after = await calculateBusinessPosition(database);
+  assert.deepEqual(after, before);
+  assert.deepEqual([after.sealedInventoryCost, after.sealedInventoryOnHandCost, after.sealedInventoryInboundCost], [80, 50, 30]);
+});
+
 test("Position history retains the latest snapshot per UTC week or month", () => {
   const snapshots = [
     ["2026-11-29", "10.00"], // Sunday

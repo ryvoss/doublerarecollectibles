@@ -43,6 +43,7 @@ export type AdminPublicListingItem = {
   shortDescription: string | null;
   imageUrl: string | null;
   stockStatus: PublicInventoryAvailability;
+  useExpectedPriceFallback?: boolean;
   expectedSalePrice: number | null;
   publicPrice: number | null;
   compareAtPrice: number | null;

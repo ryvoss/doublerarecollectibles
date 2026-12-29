@@ -7,6 +7,13 @@
 .accounting-summary {display:flex;flex-wrap:wrap;border-block:1px solid var(--border);padding:10px 0;gap:12px 22px;font-size:11px;color:var(--text-muted);}
 .accounting-summary span {display:flex;gap:7px;align-items:baseline;}.accounting-summary strong {font-size:13px;color:var(--text);font-variant-numeric:tabular-nums;}
 .accounting-note {font-size:11px;color:var(--text-muted);line-height:1.5;margin:10px 0;}
+.accounting-pack {padding:8px 0;border-bottom:1px solid var(--border);font-size:12px;}
+.accounting-pack dl {display:flex;flex-wrap:wrap;gap:8px 22px;margin:0;}
+.accounting-pack dl div {display:flex;gap:7px;}
+.accounting-pack dt {color:var(--text-muted);}
+.accounting-pack dd {margin:0;font-variant-numeric:tabular-nums;}
+.accounting-pack details {margin:8px 0;color:var(--text);}
+.accounting-pack ul {margin:6px 0;padding-inline-start:20px;}
 .accounting-scroll {overflow:auto;max-height:65vh;}
 .accounting-page table {width:100%;border-collapse:collapse;font-size:12px;}
 .accounting-page th {position:sticky;top:0;background:var(--surface);z-index:1;text-align:left;font-size:11px;}

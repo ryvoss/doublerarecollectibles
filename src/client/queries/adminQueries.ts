@@ -54,8 +54,9 @@ export function normalizedSearch(values: URLSearchParams) {
 export const adminQuery = {
   products: () => read<CatalogProduct[]>(item("products", "list"), "/api/products", reference),
   inventory: () => read<InventorySummaryItem[]>(item("inventory", "summary"), "/api/inventory", operational),
+  ownedInventory: () => read<InventorySummaryItem[]>(item("inventory", "owned"), "/api/inventory?scope=owned", operational),
   inventoryDetail: <T>(id: number | null) => read<T>(item("inventory", "detail", id), `/api/inventory/${id}`, operational),
-  packInventory: <T>() => read<T>(item("packs", "inventory"), "/api/pack-pools/inventory", operational),
+  ownedPackInventory: <T>() => read<T>(item("packs", "owned"), "/api/pack-pools/inventory?scope=owned", operational),
   availablePacks: <T>() => read<T>(item("packs", "available"), "/api/shows/packs/available", operational),
   funds: () => read<FundsSummary>(item("funds", "summary"), "/api/funds/summary", operational),
   entries: <T>() => read<T>(item("funds", "entries"), "/api/funds/entries", operational),

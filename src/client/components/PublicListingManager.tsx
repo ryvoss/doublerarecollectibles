@@ -63,6 +63,10 @@ function draftsFrom(items: AdminPublicListingItem[]) {
   ) as Record<number, ListingDraft>;
 }
 
+function fallbackPrice(item: { useExpectedPriceFallback?: boolean; expectedSalePrice: number | null }) {
+  return item.useExpectedPriceFallback === false ? null : item.expectedSalePrice;
+}
+
 function publicPriceFrom(value: string) {
   return value.trim() === "" ? null : Number(value);
 }
@@ -151,7 +155,7 @@ export default function PublicListingManager({
   function updatePublicPrice(item: AdminPublicListingItem, value: string) {
     const draft = drafts[item.id];
     const nextPrice = publicPriceFrom(value);
-    const previousDisplayPrice = item.publicPrice ?? item.expectedSalePrice;
+    const previousDisplayPrice = item.publicPrice ?? fallbackPrice(item);
     const currentCompareAt = publicPriceFrom(draft.compareAtPrice);
     const suggestedCompareAt = nextPrice === null || !isValidPublicMoney(nextPrice)
       ? currentCompareAt
@@ -401,7 +405,7 @@ export default function PublicListingManager({
             <span>{previewItem.recentPriceDrop ? "Recent Price Drop" : stockLabels[previewItem.stockStatus]}</span>
             <h3>{drafts[previewItem.id].displayName.trim() || previewItem.internalName}</h3>
             {drafts[previewItem.id].shortDescription.trim() && <p>{drafts[previewItem.id].shortDescription.trim()}</p>}
-            <strong>{money(publicPriceFrom(drafts[previewItem.id].publicPrice) ?? previewItem.expectedSalePrice)}</strong>
+            <strong>{money(publicPriceFrom(drafts[previewItem.id].publicPrice) ?? fallbackPrice(previewItem))}</strong>
             {publicPriceFrom(drafts[previewItem.id].compareAtPrice) !== null && <del>{money(publicPriceFrom(drafts[previewItem.id].compareAtPrice))}</del>}
           </div>
           <button type="button" aria-label="Close customer preview" onClick={() => setPreviewId(null)}>&times;</button>
@@ -506,11 +510,11 @@ export default function PublicListingManager({
                         value={draft.publicPrice}
                         onChange={(event) => updatePublicPrice(item, event.target.value)}
                         aria-label={`Public price for ${item.internalName}`}
-                        placeholder={item.expectedSalePrice === null ? "Not set" : item.expectedSalePrice.toFixed(2)}
+                        placeholder={fallbackPrice(item)?.toFixed(2) ?? "Not set"}
                       />
                       <small>
                         {draft.publicPrice.trim() === ""
-                          ? item.expectedSalePrice === null
+                          ? fallbackPrice(item) === null
                             ? "No fallback price"
                             : `Uses ${money(item.expectedSalePrice)}`
                           : "Overrides expected price"}

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, selectInventory, stockStatus, needsReorder, validReorderPoint } from "./inventoryOperations";
+import { estimates, physicalStock, DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, selectInventory, stockStatus, needsReorder, validReorderPoint } from "./inventoryOperations";
 const item = (productId: number, unitsOnHand: number, unitsInbound = 0, reorderPoint = 10) => ({ productId, productName: `Product ${productId}`, itemId: String(productId), unitsOnHand, unitsInbound, reorderPoint, inventoryValue: unitsOnHand * 2 });
-test("fresh inventory defaults to All and descending on hand, retaining zero-stock products", () => {
-  assert.equal(DEFAULT_INVENTORY_FILTER, "all"); assert.equal(DEFAULT_INVENTORY_SORT, "onHandDesc");
-  assert.deepEqual(selectInventory([item(1, 0), item(2, 6), item(3, 20)]).map(x => x.productId), [3, 2, 1]);
+test("fresh inventory defaults to in-stock and descending on hand", () => {
+  assert.equal(DEFAULT_INVENTORY_FILTER, "stock"); assert.equal(DEFAULT_INVENTORY_SORT, "onHandDesc");
+  assert.deepEqual(selectInventory([item(1, 0), item(2, 6), item(3, 20)]).map(x => x.productId), [3, 2]);
 });
 test("stock statuses use each product threshold and keep inbound separate", () => {
   assert.equal(stockStatus(item(1, 0)), "Out of Stock");
@@ -34,4 +34,27 @@ test("reorder points default in the database and accept only bounded integers", 
   assert.match(schema, /reorderPoint\s+Int\s+@default\(10\)/);
   for (const value of [0, 10, 200, 1000000]) assert.equal(validReorderPoint(value), true);
   for (const value of [-1, 1.2, 1000001, null, "10", true, NaN]) assert.equal(validReorderPoint(value), false);
+});
+
+test("physical warnings use on-hand only, including custom and disabled thresholds", () => {
+  assert.deepEqual([0, 1, 3, 4, 10, 11].map(q => physicalStock(item(1, q, 50))),
+    ["Out of Stock", "Dangerously Low", "Dangerously Low", "Low", "Low", "Plenty"]);
+  assert.equal(physicalStock(item(1, 6, 0, 20)), "Dangerously Low");
+  assert.equal(physicalStock(item(1, 1, 0, 0)), "Plenty");
+  assert.equal(needsReorder(item(1, 2, 20)), false);
+});
+
+test("on-hand estimates use remaining cents, distinguish blank and zero, and sort missing values last", () => {
+  const box = { ...item(1, 20, 30), onHandInventoryValue: 550, expectedSalePrice: 40 };
+  assert.deepEqual(estimates(box), { quantity: 20, cost: 27.5, price: 40, profit: 12.5, margin: 31.25, total: 250 });
+  assert.equal(estimates(box, null).total, null);
+  assert.equal(estimates(box, 0).total, -550);
+  assert.equal(estimates(box, 0).margin, null);
+  const split = { ...box, productId: 2, unitsOnHand: 3, onHandInventoryValue: 10 };
+  assert.equal(estimates(split).total, 110);
+  const missing = { ...box, productId: 3, expectedSalePrice: null };
+  for (const descending of [true, false]) {
+    assert.deepEqual(selectInventory([missing, box, split], "all", { column: "total", descending }).map(x => x.productId),
+      descending ? [1, 2, 3] : [2, 1, 3]);
+  }
 });

@@ -29,6 +29,9 @@ test("public inventory mapping returns only the customer contract", () => {
   ]);
   assert.equal(result.name, "Customer name");
   assert.equal(result.displayPrice, 49.99);
+  const independent = { ...source, useExpectedPriceFallback: false, expectedSalePrice: 5 };
+  assert.equal(toPublicInventoryItem(independent, null).displayPrice, null);
+  assert.equal(toPublicInventoryItem({ ...independent, publicPrice: 49.99 }, null).displayPrice, 49.99);
   assert.equal(result.availability, "LOW_STOCK");
   assert.equal(result.moreArrivingSoon, true);
   const differentThreshold = { ...source, reorderPoint: 0 };
