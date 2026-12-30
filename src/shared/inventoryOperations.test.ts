@@ -72,22 +72,16 @@ test("total cost sorts by available basis and keeps cents lost in the displayed 
   }
 });
 
-test("summary includes all on-hand basis but matches only priced stock and packs", () => {
+test("sealed projections include inactive basis and distinguish missing, zero and inbound prices", () => {
   const products = [
-    { unitsOnHand: 3, onHandInventoryValue: 10, expectedSalePrice: 3.33, catalogEligible: false },
-    { unitsOnHand: 1, onHandInventoryValue: 1.01, expectedSalePrice: 0 },
-    { unitsOnHand: 2, onHandInventoryValue: 30, expectedSalePrice: null },
-    { unitsOnHand: 0, onHandInventoryValue: 0, expectedSalePrice: null },
+    { unitsOnHand: 3, unitsInbound: 2, onHandInventoryValue: 10, inventoryValue: 16.67, expectedSalePrice: 3.33, catalogEligible: false },
+    { unitsOnHand: 1, unitsInbound: 0, onHandInventoryValue: 1.01, inventoryValue: 1.01, expectedSalePrice: 0 },
+    { unitsOnHand: 2, unitsInbound: 0, onHandInventoryValue: 30, inventoryValue: 30, expectedSalePrice: null },
+    { unitsOnHand: 0, unitsInbound: 3, onHandInventoryValue: 0, inventoryValue: 13.27, expectedSalePrice: null },
+    { unitsOnHand: 0, unitsInbound: 1, onHandInventoryValue: 0, inventoryValue: 4.05, expectedSalePrice: 10 },
   ];
-  const packs = [
-    { packsOnHand: 2, remainingCostBasis: 4.99, expectedRetailValue: 5.01 },
-    { packsOnHand: 3, remainingCostBasis: 3, expectedRetailValue: null },
-  ];
-  const summary = inventoryTotals(products, packs);
-  assert.equal(summary.cost, 49);
-  assert.equal(summary.missing, 2);
-  assert.equal(summary.revenue, 15);
-  assert.equal(summary.profit, -1);
-  assert.equal(inventoryTotals([products[2]], []).profit, 0);
-  assert.equal(inventoryTotals([products[1]], []).profit, -1.01);
+  assert.deepEqual(inventoryTotals(products, "onHand"), { cost: 41.01, revenue: 9.99, profit: -1.02, missing: 1 });
+  assert.deepEqual(inventoryTotals(products, "complete"), { cost: 65, revenue: 26.65, profit: 4.92, missing: 2 });
+  assert.deepEqual(inventoryTotals([products[2]], "onHand"), { cost: 30, revenue: null, profit: null, missing: 1 });
+  assert.equal(inventoryTotals([products[1]], "complete").profit, -1.01);
 });

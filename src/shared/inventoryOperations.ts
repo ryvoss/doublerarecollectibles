@@ -41,39 +41,45 @@ export function estimates(item: InventoryState, price = item.expectedSalePrice ?
     margin: total === null || !revenue ? null : total * 10000 / revenue };
 }
 
-type SealedEstimate = { unitsOnHand: number; onHandInventoryValue: number; expectedSalePrice: number | null };
-type PackEstimate = { packsOnHand: number; remainingCostBasis: number; expectedRetailValue: number | null };
+type SealedEstimate = {
+  unitsOnHand: number;
+  unitsInbound: number;
+  onHandInventoryValue: number;
+  inventoryValue: number;
+  expectedSalePrice: number | null;
+};
 
-export function inventoryTotals(products: SealedEstimate[], packs: PackEstimate[]) {
+export function inventoryTotals(products: SealedEstimate[], scope: "onHand" | "complete") {
   let cost = 0;
   let revenue = 0;
   let pricedCost = 0;
   let missing = 0;
+  let priced = 0;
 
-  function include(basis: number, expectedCents: number | null) {
+  // The API supplies remaining batch costs to the cent. Sum in integer cents.
+  // Never multiply the rounded average displayed in the stock table.
+  for (const product of products) {
+    const quantity = product.unitsOnHand + (scope === "complete" ? product.unitsInbound : 0);
+    if (quantity <= 0) continue;
+
+    const basis = scope === "complete" ? product.inventoryValue : product.onHandInventoryValue;
     const cents = Math.round(basis * 100);
     cost += cents;
-    if (expectedCents === null) {
+    const expected = expectedRevenueCents(quantity, product.expectedSalePrice ?? null);
+    if (expected === null) {
       missing++;
-      return;
+      continue;
     }
+    priced++;
     pricedCost += cents;
-    revenue += expectedCents;
+    revenue += expected;
   }
-
-  for (const product of products) {
-    if (product.unitsOnHand <= 0) continue;
-    const price = product.expectedSalePrice;
-    include(product.onHandInventoryValue, expectedRevenueCents(product.unitsOnHand, price ?? null));
-  }
-  // Box conversions already transferred this basis out of the sealed inventory.
-  for (const pack of packs) {
-    if (pack.packsOnHand <= 0) continue;
-    include(pack.remainingCostBasis, pack.expectedRetailValue == null ? null : Math.round(pack.expectedRetailValue * 100));
-  }
-  const profit = revenue - pricedCost;
-  return { cost: cost / 100, revenue: revenue / 100, profit: profit / 100, missing,
-    margin: revenue ? profit * 100 / revenue : null };
+  return {
+    cost: cost / 100,
+    revenue: missing && !priced ? null : revenue / 100,
+    profit: missing && !priced ? null : (revenue - pricedCost) / 100,
+    missing,
+  };
 }
 
 export function selectInventory<T extends InventoryState>(items: T[], filter: InventoryFilter = DEFAULT_INVENTORY_FILTER, sort: InventorySort = DEFAULT_INVENTORY_SORT, search = ""): T[] {

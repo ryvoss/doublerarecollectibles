@@ -104,18 +104,40 @@ export default function InventoryPage() {
   }
 
   const visibleItems = selectInventory(stockFilter === "reorder" ? sellingItems : items, stockFilter, sort, search);
-  // Sum monetary API values in cents; batch accounting remains on the backend.
-  const totalValue = (items.reduce((sum, item) => sum + Math.round(item.inventoryValue * 100), 0) +
-    packInventory.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0)) / 100;
-  const totals = inventoryTotals(items, packInventory);
-  const coverage = totals.missing
-    ? `${totals.missing} unpriced rows excluded from revenue and profit`
-    : "All on-hand products and packs priced";
-
-  const totalInboundValue = items.reduce((sum, item) => sum + Math.round(item.inboundInventoryValue * 100), 0) / 100;
+  const projections = [
+    { label: "On Hand", totals: inventoryTotals(items, "onHand") },
+    { label: "Complete Inventory", totals: inventoryTotals(items, "complete") },
+  ];
 
   return (
     <div className="inventory-page">
+      <section className="panel inventory-financial-summary" aria-labelledby="inventory-projections">
+        <div className="panel-header"><h2 id="inventory-projections">Inventory Value &amp; Projections</h2></div>
+        <div className="table-scroll">
+          <table aria-labelledby="inventory-projections">
+            <thead><tr>
+              <th scope="col">Inventory Scope</th>
+              <th scope="col">Total Cost</th>
+              <th scope="col">Expected Revenue</th>
+              <th scope="col">Expected Profit</th>
+            </tr></thead>
+            <tbody>{projections.map(({ label, totals }) => {
+              const profit = totals.profit;
+              return <tr key={label}>
+                <th scope="row">{label}
+                  {label === "Complete Inventory" && <small>On hand + in transit</small>}
+                  {inventory.data && totals.missing > 0 && <small>{totals.missing} unpriced {totals.missing === 1 ? "product" : "products"} excluded from revenue and profit</small>}
+                </th>
+                <td>{inventory.data ? money(totals.cost) : "\u2014"}</td>
+                <td>{inventory.data && totals.revenue !== null ? money(totals.revenue) : "\u2014"}</td>
+                <td className={profit === null || profit === 0 ? undefined : profit < 0 ? "loss" : "gain"}>
+                  {inventory.data && profit !== null ? money(profit) : "\u2014"}
+                </td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+      </section>
       <div className="page-heading">
         <div><h2>Sealed Inventory</h2><p>Owned inventory is recorded at finalization; only received units are physically available.</p></div>
         <div className="inventory-page-actions">
@@ -127,14 +149,6 @@ export default function InventoryPage() {
       {message && <p className="inventory-success" role="status">{message}</p>}
       {loading && <p role="status">{ready ? "Refreshing inventory..." : "Loading inventory..."}</p>}
       {ready && <>
-        <details className="inventory-financial-summary"><summary>Inventory value and estimates{totals.missing > 0 && " (partial pricing)"}</summary><div className="metric-grid inventory-metrics">
-          <Metric detail="Received sealed stock and derived packs" label="Total Inventory Cost" value={money(totals.cost)} />
-          <Metric detail="Owned inventory still on the way" label="Inventory In Transit at Cost" value={money(totalInboundValue)} />
-          <Metric detail="On hand + in transit" label="Total Owned Inventory Cost" value={money(totalValue)} />
-          <Metric detail={coverage} label="Total Expected Revenue" value={money(totals.revenue)} />
-          <Metric detail={totals.margin === null ? "Margin unavailable without revenue" : `${totals.margin.toFixed(1)}% expected gross margin`}
-            label="Total Expected Profit" value={money(totals.profit)} loss={totals.profit < 0} />
-        </div></details>
         <section className="panel">
           <div className="panel-header inventory-toolbar">
             <input aria-label="Search inventory" placeholder="Search Item ID or product" value={search} onChange={(event) => setSearch(event.target.value)} style={controlStyle} />
@@ -241,10 +255,6 @@ export default function InventoryPage() {
       }} />}
     </div>
   );
-}
-
-function Metric({label, value, detail, loss}: {label: string; value: string; detail: string; loss?: boolean}) {
-  return <article className="metric-card"><span className="metric-label">{label}</span><strong className={loss ? "metric-value loss" : "metric-value"}>{value}</strong><span className="metric-detail">{detail}</span></article>;
 }
 
 function BatchValue({label, value}: {label: string; value: string}) {
@@ -359,7 +369,7 @@ function PackInventorySection({items}: {items: PackInventoryItem[]}) {
   const totalPacks = items.reduce((sum, item) => sum + item.packsOnHand, 0);
   const totalCost = items.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0) / 100;
   return <section className="panel pack-inventory-panel" aria-labelledby="pack-inventory-title">
-    <div className="panel-header pack-inventory-header"><div><span>Inventory transformation</span><h3 id="pack-inventory-title">Pack Inventory</h3><p>Current PackPool inventory prepared from sealed boxes. This is a breakout of inventory already included in the totals above.</p></div><div><strong>{totalPacks}</strong><span>Packs on hand</span><small>{money(totalCost)} cost basis</small></div></div>
+    <div className="panel-header pack-inventory-header"><div><span>Inventory transformation</span><h3 id="pack-inventory-title">Pack Inventory</h3><p>Current PackPool inventory prepared from sealed boxes. Pack costs and estimates are separate from sealed projections.</p></div><div><strong>{totalPacks}</strong><span>Packs on hand</span><small>{money(totalCost)} cost basis</small></div></div>
     {items.length === 0 ? <div className="empty-state"><strong>No pack inventory yet</strong><p>Use Break Down on a Box product to configure and prepare packs before a Show.</p></div> : <div className="table-scroll"><table className="pack-inventory-table">
       <thead><tr><th>Derived Pack Inventory</th><th>Packs On Hand</th><th>Remaining Cost</th><th>Cost / Pack</th><th>Default Price</th><th>Expected Retail</th><th>Potential Profit</th><th>Potential Margin</th></tr></thead>
       <tbody>{items.map(item => <tr key={item.sourceBoxProductId}><td><strong>{item.packDisplayName}</strong><small>From {item.sourceBoxProductName} · {item.itemId} · {item.poolCount} pool{item.poolCount === 1 ? "" : "s"}</small></td><td>{item.packsOnHand}</td><td>{money(item.remainingCostBasis)}</td><td>{money(item.costPerPack)}</td><td>{item.defaultPackPrice === null ? "—" : money(item.defaultPackPrice)}</td><td>{item.expectedRetailValue === null ? "—" : money(item.expectedRetailValue)}</td><td>{item.potentialGrossProfit === null ? "—" : money(item.potentialGrossProfit)}</td><td>{item.potentialGrossMargin === null ? "—" : `${(item.potentialGrossMargin * 100).toFixed(1)}%`}</td></tr>)}</tbody>

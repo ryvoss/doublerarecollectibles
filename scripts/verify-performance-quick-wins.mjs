@@ -65,9 +65,9 @@ window.fetch = async (url, init = {}) => {
   if (url === '/api/orders' && record.method === 'POST') return Response.json({id:8,orderNumber:'ORD-0008',orderDate:'2026-11-01',status:'DRAFT',shippingCost:0,tariffCost:0,otherCost:0,adjustment:0});
   if (url === '/api/sales' && record.method === 'POST') return Response.json({id:9,saleNumber:'SALE-0009'});
   if (url === '/api/inventory?scope=owned') return Response.json([
-    {...stockItem, catalogEligible:true, onHandInventoryValue:50, inboundInventoryValue:0},
+    {...stockItem, catalogEligible:true, unitsInbound:0, expectedSalePrice:20, onHandInventoryValue:50, inboundInventoryValue:0},
     {...stockItem, productId:8, itemId:'BOX-8', productName:'Retired Box', catalogEligible:false,
-      unitsOnHand:1, unitsInbound:1, inventoryValue:40, onHandInventoryValue:20, inboundInventoryValue:20, retailValue:30},
+      unitsOnHand:1, unitsInbound:1, expectedSalePrice:30, inventoryValue:40, onHandInventoryValue:20, inboundInventoryValue:20, retailValue:30},
   ]);
   if (url === '/api/pack-pools/inventory?scope=owned') return Response.json([{
     sourceBoxProductId:8, sourceBoxProductName:'Retired Box', itemId:'BOX-8', packDisplayName:'Retired Pack',
@@ -319,7 +319,8 @@ try {
   await evaluate("requests=[]; [...document.querySelectorAll('.sidebar button')].find(b=>b.textContent.includes('Inventory')).click()");
   await waitFor("document.querySelector('.inventory-page')?.textContent.includes('Fixture Box')");
   assert.equal(await evaluate("document.querySelector('.inventory-page').textContent.includes('Retired Pack')"), true);
-  assert.equal(await evaluate("document.querySelector('.inventory-financial-summary').textContent.includes('$99.00')"), true);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.inventory-financial-summary tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent.trim()))"),
+    [["$70.00", "$130.00", "$60.00"], ["$90.00", "$160.00", "$70.00"]]);
   assert.equal(await evaluate("[...document.querySelectorAll('.inventory-page tr')].find(row=>row.textContent.includes('Outside selling catalog')).textContent.includes('Break Down')"), false);
   assert.equal(await count("/api/inventory"), 0);
   assert.equal(await count("/api/inventory?scope=owned"), 1);

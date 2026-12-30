@@ -35,7 +35,13 @@ test("inventory summary retains receiving and cost splits while exposing admin r
   const remaining = estimates(owned.body[0]);
   assert.equal(remaining.totalCost, 80);
   assert.equal(remaining.total, 40);
-  assert.equal(inventoryTotals(owned.body, []).cost, 80);
+  assert.equal(inventoryTotals(owned.body, "onHand").cost, 80);
+  const complete = inventoryTotals(owned.body, "complete");
+  assert.deepEqual(complete, { cost: 120, revenue: 200, profit: 80, missing: 0 });
+  product.inventoryBatches[0].quantityReceived = 10;
+  const received = await request(app).get("/?scope=owned").expect(200);
+  assert.deepEqual(inventoryTotals(received.body, "onHand"), complete);
+  assert.deepEqual(inventoryTotals(received.body, "complete"), complete);
   const selling = await request(app).get("/").expect(200);
   assert.deepEqual(selling.body.map((item: { productId: number }) => item.productId), [2]);
 });
