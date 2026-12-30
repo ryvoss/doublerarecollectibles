@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { estimates, physicalStock, DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, selectInventory, stockStatus, needsReorder, validReorderPoint } from "./inventoryOperations";
+import { inventoryTotals, estimates, physicalStock, DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, selectInventory, stockStatus, needsReorder, validReorderPoint } from "./inventoryOperations";
 const item = (productId: number, unitsOnHand: number, unitsInbound = 0, reorderPoint = 10) => ({ productId, productName: `Product ${productId}`, itemId: String(productId), unitsOnHand, unitsInbound, reorderPoint, inventoryValue: unitsOnHand * 2 });
 test("fresh inventory defaults to in-stock and descending on hand", () => {
   assert.equal(DEFAULT_INVENTORY_FILTER, "stock"); assert.equal(DEFAULT_INVENTORY_SORT, "onHandDesc");
@@ -46,7 +46,7 @@ test("physical warnings use on-hand only, including custom and disabled threshol
 
 test("on-hand estimates use remaining cents, distinguish blank and zero, and sort missing values last", () => {
   const box = { ...item(1, 20, 30), onHandInventoryValue: 550, expectedSalePrice: 40 };
-  assert.deepEqual(estimates(box), { quantity: 20, cost: 27.5, price: 40, profit: 12.5, margin: 31.25, total: 250 });
+  assert.deepEqual(estimates(box), { quantity: 20, cost: 27.5, totalCost: 550, price: 40, profit: 12.5, margin: 31.25, total: 250 });
   assert.equal(estimates(box, null).total, null);
   assert.equal(estimates(box, 0).total, -550);
   assert.equal(estimates(box, 0).margin, null);
@@ -57,4 +57,37 @@ test("on-hand estimates use remaining cents, distinguish blank and zero, and sor
     assert.deepEqual(selectInventory([missing, box, split], "all", { column: "total", descending }).map(x => x.productId),
       descending ? [1, 2, 3] : [2, 1, 3]);
   }
+});
+
+test("total cost sorts by available basis and keeps cents lost in the displayed average", () => {
+  const three = { ...item(1, 3, 10), onHandInventoryValue: 10, expectedSalePrice: 3.33 };
+  const one = { ...item(2, 1), onHandInventoryValue: 9.99, expectedSalePrice: 0 };
+  const inbound = { ...item(3, 0, 4), onHandInventoryValue: 0, expectedSalePrice: 100 };
+  assert.equal(estimates(three).totalCost, 10);
+  assert.equal(estimates(three).total, -0.01);
+  assert.equal(estimates(inbound).totalCost, null);
+  for (const descending of [true, false]) {
+    const rows = selectInventory([one, inbound, three], "all", { column: "totalCost", descending });
+    assert.deepEqual(rows.map(row => row.productId), descending ? [1, 2, 3] : [2, 1, 3]);
+  }
+});
+
+test("summary includes all on-hand basis but matches only priced stock and packs", () => {
+  const products = [
+    { unitsOnHand: 3, onHandInventoryValue: 10, expectedSalePrice: 3.33, catalogEligible: false },
+    { unitsOnHand: 1, onHandInventoryValue: 1.01, expectedSalePrice: 0 },
+    { unitsOnHand: 2, onHandInventoryValue: 30, expectedSalePrice: null },
+    { unitsOnHand: 0, onHandInventoryValue: 0, expectedSalePrice: null },
+  ];
+  const packs = [
+    { packsOnHand: 2, remainingCostBasis: 4.99, expectedRetailValue: 5.01 },
+    { packsOnHand: 3, remainingCostBasis: 3, expectedRetailValue: null },
+  ];
+  const summary = inventoryTotals(products, packs);
+  assert.equal(summary.cost, 49);
+  assert.equal(summary.missing, 2);
+  assert.equal(summary.revenue, 15);
+  assert.equal(summary.profit, -1);
+  assert.equal(inventoryTotals([products[2]], []).profit, 0);
+  assert.equal(inventoryTotals([products[1]], []).profit, -1.01);
 });

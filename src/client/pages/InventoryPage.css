@@ -3,7 +3,6 @@
 .inventory-page .inventory-table { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
 .inventory-table th { white-space: nowrap; }
 .inventory-table td { border-top: 1px solid var(--border); }
-.inventory-table :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(6)) { text-align: right; }
 .inventory-table td:first-child { min-width: 140px; }
 .inventory-table td strong { color: var(--text); }
 .inventory-on-hand { font-size: 18px; font-weight: 700; }
@@ -16,7 +15,7 @@
 .inventory-table .expandable-row[aria-selected=true] { background: var(--surface-raised); }
 .stock-product { display: flex; gap: 6px; align-items: center; min-width: 175px; white-space: normal; }
 .inventory-table .expandable-row > td:last-child { font-size: 15px; font-weight: 700; }
-.inventory-table .loss, .inventory-table [role=alert] { color: #ff9696; }
+.inventory-metrics .metric-value.loss, .inventory-table .loss, .inventory-table [role=alert] { color: #ff9696; }
 .stock-price { background: transparent; border: 1px solid var(--border); border-radius: 4px; color: var(--text); padding: 6px; text-align: right; width: 7.5rem; font: inherit; }
 button.stock-price { cursor: text; border-color: transparent; border-bottom-color: var(--border); }
 .stock-price:hover, .stock-price:focus { border-color: var(--positive); background: var(--surface-raised); }
@@ -52,9 +51,9 @@ button.stock-price { cursor: text; border-color: transparent; border-bottom-colo
   .inventory-table tr.expandable-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; gap: 12px; border-bottom: 1px solid var(--border); }
   /* Override the legacy global table-cell !important padding for stacked rows. */
   .inventory-page .inventory-table tr.expandable-row td { display: block; min-width: 0; padding: 0 !important; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-  .inventory-table td[data-label="Product"], .inventory-table td[data-label="Total Expected Profit"] { grid-column: 1 / -1; }
+  .inventory-table td[data-label="Product"] { grid-column: 1 / -1; }
   .inventory-table td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); font-size: 11px; margin-bottom: 4px; }
-  .inventory-table td[data-label="Product"]::before, .inventory-table td[data-label="Actions"]::before { display: none; }
+  .inventory-table td[data-label="Product"]::before { display: none; }
   .inventory-table .inventory-detail-row, .inventory-table .inventory-detail-row > td { display: block; width: 100%; }
   .inventory-row-actions summary { justify-content: start; }
   .inventory-toolbar input, .inventory-toolbar select { width: 100%; max-width: 100%; }

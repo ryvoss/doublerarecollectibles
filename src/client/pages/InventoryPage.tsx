@@ -2,7 +2,7 @@ import type { InventorySummaryItem as InventoryItem } from "../queries/adminType
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminQuery } from "../queries/adminQueries";
 import { setConfirmedAdminData, useAdminInvalidation } from "../queries/queryClient";
-import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, physicalStock, estimates, validReorderPoint } from "../../shared/inventoryOperations";
+import { DEFAULT_INVENTORY_FILTER, DEFAULT_INVENTORY_SORT, MAX_REORDER_POINT, needsReorder, selectInventory, physicalStock, estimates, inventoryTotals, validReorderPoint } from "../../shared/inventoryOperations";
 import type { InventoryFilter, InventorySort, SheetColumn } from "../../shared/inventoryOperations";
 import "./InventoryPage.css";
 import { adminFetch } from "../adminFetch";
@@ -107,14 +107,12 @@ export default function InventoryPage() {
   // Sum monetary API values in cents; batch accounting remains on the backend.
   const totalValue = (items.reduce((sum, item) => sum + Math.round(item.inventoryValue * 100), 0) +
     packInventory.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0)) / 100;
-  const totalOnHandValue = (items.reduce((sum, item) => sum + Math.round(item.onHandInventoryValue * 100), 0) +
-    packInventory.reduce((sum, item) => sum + Math.round(item.remainingCostBasis * 100), 0)) / 100;
-  const totalInboundValue = items.reduce((sum, item) => sum + Math.round(item.inboundInventoryValue * 100), 0) / 100;
-  const totalRetail = (items.reduce((sum, item) => sum + Math.round(item.retailValue * 100), 0) +
-    packInventory.reduce((sum, item) => sum + Math.round((item.expectedRetailValue ?? 0) * 100), 0)) / 100;
+  const totals = inventoryTotals(items, packInventory);
+  const coverage = totals.missing
+    ? `${totals.missing} unpriced rows excluded from revenue and profit`
+    : "All on-hand products and packs priced";
 
-  const pricedCost = (items.reduce((sum, item) => sum + (item.expectedSalePrice == null ? 0 : Math.round(item.onHandInventoryValue * 100)), 0) +
-    packInventory.reduce((sum, item) => sum + (item.expectedRetailValue == null ? 0 : Math.round(item.remainingCostBasis * 100)), 0)) / 100;
+  const totalInboundValue = items.reduce((sum, item) => sum + Math.round(item.inboundInventoryValue * 100), 0) / 100;
 
   return (
     <div className="inventory-page">
@@ -129,12 +127,13 @@ export default function InventoryPage() {
       {message && <p className="inventory-success" role="status">{message}</p>}
       {loading && <p role="status">{ready ? "Refreshing inventory..." : "Loading inventory..."}</p>}
       {ready && <>
-        <details className="inventory-financial-summary"><summary>Inventory value and retail estimates</summary><div className="metric-grid inventory-metrics">
-          <Metric detail="Received sealed stock and derived packs" label="On-Hand Inventory at Cost" value={money(totalOnHandValue)} />
+        <details className="inventory-financial-summary"><summary>Inventory value and estimates{totals.missing > 0 && " (partial pricing)"}</summary><div className="metric-grid inventory-metrics">
+          <Metric detail="Received sealed stock and derived packs" label="Total Inventory Cost" value={money(totals.cost)} />
           <Metric detail="Owned inventory still on the way" label="Inventory In Transit at Cost" value={money(totalInboundValue)} />
           <Metric detail="On hand + in transit" label="Total Owned Inventory Cost" value={money(totalValue)} />
-          <Metric detail="Priced on-hand products and packs only" label="Expected Retail Value" value={money(totalRetail)} />
-          <Metric detail={totalRetail > 0 ? `${((totalRetail - pricedCost) / totalRetail * 100).toFixed(1)}% potential margin` : "Margin unavailable without retail value"} label="Potential Gross Profit" value={money(totalRetail - pricedCost)} />
+          <Metric detail={coverage} label="Total Expected Revenue" value={money(totals.revenue)} />
+          <Metric detail={totals.margin === null ? "Margin unavailable without revenue" : `${totals.margin.toFixed(1)}% expected gross margin`}
+            label="Total Expected Profit" value={money(totals.profit)} loss={totals.profit < 0} />
         </div></details>
         <section className="panel">
           <div className="panel-header inventory-toolbar">
@@ -178,7 +177,7 @@ export default function InventoryPage() {
                   {item.catalogEligible && item.unitType === "BOX" && <button type="button" disabled={item.unitsOnHand <= 0} onClick={() => { setMessage(null); setBreakdown(item); }}>Break Down</button>}
                 </div></details>
               </StockRow>
-              {editingReorder === item.productId && <tr className="inventory-detail-row"><td colSpan={7}>
+              {editingReorder === item.productId && <tr className="inventory-detail-row"><td colSpan={columns.length}>
                 <ReorderPointEditor key={item.productId} item={item} onClose={() => setEditingReorder(null)} onSaved={(reorderPoint) => {
                   for (const { queryKey } of [adminQuery.inventory(), adminQuery.ownedInventory()]) {
                     setConfirmedAdminData(client, queryKey, current => current?.map(product =>
@@ -190,7 +189,7 @@ export default function InventoryPage() {
                 }} />
               </td></tr>}
               {selectedId === item.productId && <tr className="inventory-detail-row">
-                <td colSpan={7} className="inventory-expanded">
+                <td colSpan={columns.length} className="inventory-expanded">
                   <section id={`inventory-batches-${item.productId}`} aria-label={`Batches for ${item.productName}`}
                     className="inventory-batch-section">
                     <h4 style={{margin: "0 0 6px", color: "#e5e5e7"}}>{item.productName} — Purchase Batches</h4>
@@ -244,8 +243,8 @@ export default function InventoryPage() {
   );
 }
 
-function Metric({label, value, detail}: {label: string; value: string; detail: string}) {
-  return <article className="metric-card"><span className="metric-label">{label}</span><strong className="metric-value">{value}</strong><span className="metric-detail">{detail}</span></article>;
+function Metric({label, value, detail, loss}: {label: string; value: string; detail: string; loss?: boolean}) {
+  return <article className="metric-card"><span className="metric-label">{label}</span><strong className={loss ? "metric-value loss" : "metric-value"}>{value}</strong><span className="metric-detail">{detail}</span></article>;
 }
 
 function BatchValue({label, value}: {label: string; value: string}) {
@@ -256,7 +255,7 @@ function BatchValue({label, value}: {label: string; value: string}) {
 }
 
 const columns: [SheetColumn, string][] = [
-  ["product", "Product"], ["quantity", "Quantity"], ["cost", "Avg Landed Cost"],
+  ["product", "Product"], ["quantity", "Quantity"], ["cost", "Avg Landed Cost"], ["totalCost", "Total Cost"],
   ["price", "Expected Sale Price"], ["profit", "Profit / Unit"], ["margin", "Margin"], ["total", "Total Expected Profit"],
 ];
 
@@ -278,7 +277,7 @@ function StockRow({ item, expanded, toggle, children }: {
   const confirmed = item.expectedSalePrice ?? null;
   const price = draft === null ? confirmed : draft.trim() === "" ? null : Number(draft);
   const valid = draft === null || price === null || (Number.isFinite(price) && /^(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(draft.trim()) && price >= 0 && price <= 99999999.99);
-  const { cost, profit, margin, total } = estimates(item, valid ? price : confirmed);
+  const { cost, totalCost, profit, margin, total } = estimates(item, valid ? price : confirmed);
   const condition = physicalStock(item);
   const label = "Expected sale price for " + item.productName;
   const amount = (value: number | null) => value === null ? "\u2014" : money(value);
@@ -328,6 +327,7 @@ function StockRow({ item, expanded, toggle, children }: {
       title={`${condition}. Reorder point: ${item.reorderPoint}. ${item.catalogEligible && needsReorder(item) ? "Needs reorder" : ""}`}
       aria-label={`${item.unitsOnHand} on hand, ${condition}`}>{item.unitsOnHand}</strong></td>
     <td data-label="Avg Landed Cost">{amount(cost)}</td>
+    <td data-label="Total Cost">{amount(totalCost)}</td>
     <td data-label="Expected Sale Price">{draft === null || status === "Saving..." ? <button className="stock-price" type="button" aria-label={label + ": " + (price === null ? "Unset" : money(price))}
       disabled={status === "Saving..."} onClick={() => {
         setFailure(""); setStatus(""); editing.current = true; originalPrice.current = confirmed; setDraft(confirmed?.toFixed(2) ?? "");

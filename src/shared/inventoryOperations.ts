@@ -3,7 +3,7 @@ export const DEFAULT_INVENTORY_FILTER = "stock";
 export const DEFAULT_INVENTORY_SORT = "onHandDesc";
 export const MAX_REORDER_POINT = 1_000_000;
 export type InventoryFilter = "stock" | "all" | "reorder" | "inbound" | "out";
-export type SheetColumn = "product" | "quantity" | "cost" | "price" | "profit" | "margin" | "total";
+export type SheetColumn = "product" | "quantity" | "cost" | "totalCost" | "price" | "profit" | "margin" | "total";
 export type InventorySort = { column: SheetColumn; descending: boolean } | "onHandDesc" | "onHandAsc" | "name" | "value" | "priority";
 export type InventoryState = { productId: number; productName: string; itemId: string; unitsOnHand: number; unitsInbound: number; reorderPoint: number; inventoryValue: number; expectedSalePrice?: number | null; onHandInventoryValue?: number };
 export function validReorderPoint(value: unknown): value is number {
@@ -27,14 +27,53 @@ export function physicalStock(item: Pick<InventoryState, "unitsOnHand" | "reorde
   return item.unitsOnHand <= Math.max(1, Math.floor(item.reorderPoint * 0.3)) ? "Dangerously Low" : "Low";
 }
 
+function expectedRevenueCents(quantity: number, price: number | null) {
+  return price === null ? null : Math.round(price * 100) * quantity;
+}
+
 export function estimates(item: InventoryState, price = item.expectedSalePrice ?? null) {
   const quantity = item.unitsOnHand;
   const basis = Math.round((item.onHandInventoryValue ?? NaN) * 100);
   const cost = quantity && Number.isFinite(basis) ? basis / quantity / 100 : null;
-  const revenue = price === null ? null : Math.round(price * 100) * quantity;
+  const revenue = expectedRevenueCents(quantity, price);
   const total = cost === null || revenue === null ? null : (revenue - basis) / 100;
-  return { quantity, cost, price, total, profit: total === null ? null : total / quantity,
+  return { quantity, cost, totalCost: cost === null ? null : basis / 100, price, total, profit: total === null ? null : total / quantity,
     margin: total === null || !revenue ? null : total * 10000 / revenue };
+}
+
+type SealedEstimate = { unitsOnHand: number; onHandInventoryValue: number; expectedSalePrice: number | null };
+type PackEstimate = { packsOnHand: number; remainingCostBasis: number; expectedRetailValue: number | null };
+
+export function inventoryTotals(products: SealedEstimate[], packs: PackEstimate[]) {
+  let cost = 0;
+  let revenue = 0;
+  let pricedCost = 0;
+  let missing = 0;
+
+  function include(basis: number, expectedCents: number | null) {
+    const cents = Math.round(basis * 100);
+    cost += cents;
+    if (expectedCents === null) {
+      missing++;
+      return;
+    }
+    pricedCost += cents;
+    revenue += expectedCents;
+  }
+
+  for (const product of products) {
+    if (product.unitsOnHand <= 0) continue;
+    const price = product.expectedSalePrice;
+    include(product.onHandInventoryValue, expectedRevenueCents(product.unitsOnHand, price ?? null));
+  }
+  // Box conversions already transferred this basis out of the sealed inventory.
+  for (const pack of packs) {
+    if (pack.packsOnHand <= 0) continue;
+    include(pack.remainingCostBasis, pack.expectedRetailValue == null ? null : Math.round(pack.expectedRetailValue * 100));
+  }
+  const profit = revenue - pricedCost;
+  return { cost: cost / 100, revenue: revenue / 100, profit: profit / 100, missing,
+    margin: revenue ? profit * 100 / revenue : null };
 }
 
 export function selectInventory<T extends InventoryState>(items: T[], filter: InventoryFilter = DEFAULT_INVENTORY_FILTER, sort: InventorySort = DEFAULT_INVENTORY_SORT, search = ""): T[] {

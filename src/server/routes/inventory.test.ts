@@ -3,6 +3,7 @@ import test from "node:test";
 import express from "express";
 import request from "supertest";
 import router from "./inventory";
+import { estimates, inventoryTotals } from "../../shared/inventoryOperations";
 import { prisma } from "../prisma";
 
 const app = express(); app.use(express.json()); app.use(router);
@@ -31,6 +32,10 @@ test("inventory summary retains receiving and cost splits while exposing admin r
   product.active = false;
   const owned = await request(app).get("/?scope=owned").expect(200);
   assert.deepEqual(owned.body[0], { ...stock, catalogEligible: false });
+  const remaining = estimates(owned.body[0]);
+  assert.equal(remaining.totalCost, 80);
+  assert.equal(remaining.total, 40);
+  assert.equal(inventoryTotals(owned.body, []).cost, 80);
   const selling = await request(app).get("/").expect(200);
   assert.deepEqual(selling.body.map((item: { productId: number }) => item.productId), [2]);
 });
