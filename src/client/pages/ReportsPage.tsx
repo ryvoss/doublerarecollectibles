@@ -1,3 +1,4 @@
+import BusinessDataExport from "./BusinessDataExport";
 import type { FundsSummary } from "../queries/adminTypes";
 import { useQuery } from "@tanstack/react-query";
 import { adminQuery } from "../queries/adminQueries";
@@ -196,7 +197,7 @@ export default function ReportsPage() {
   const potential = retail - onHandCost, units = stock.reduce((sum, item) => sum + item.unitsOnHand, 0);
   const totals = performance?.totals;
   const selectedVisits = performance?.visits.filter(visit => !showId || String(visit.showId) === showId) ?? [];
-  return <div className="reports-page"><div className="page-heading"><div><h2>Business Reports</h2><p>Performance, current position, and Show results from recorded business activity.</p></div></div>
+  return <div className="reports-page"><div className="page-heading"><div><h2>Business Reports</h2><p>Performance, current position, and Show results from recorded business activity.</p></div><BusinessDataExport /></div>
     <div className="report-tabs" role="tablist" aria-label="Reports sections">{(["Overview", "Business Health", "Reinvestment Insights", "Sales", "Inventory", "Shows", "What-If"] as Section[]).map(tab => <button key={tab} type="button" role="tab" aria-selected={section === tab} className={section === tab ? "is-active" : ""} onClick={() => setSection(tab)}>{tab}</button>)}</div>
     {section === "Reinvestment Insights" ? <ReinvestmentInsights /> : section === "What-If" ? <WhatIfPage /> : section === "Business Health" ? <BusinessHealthPage /> : <>
     <div className="panel report-filters"><label>Sale / visit date <select value={range} onChange={e => setRange(e.target.value as Range)}><option value="all">All Time</option><option value="month">This Month</option><option value="lastMonth">Last Month</option><option value="30">Last 30 Days</option><option value="year">This Year</option><option value="custom">Custom Range</option></select></label>{range === "custom" && <><label>From <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>To <input type="date" value={to} onChange={e => setTo(e.target.value)} /></label></>}{(section === "Sales" || section === "Inventory" || section === "Shows") && <label>Product <select value={productId} onChange={e => setProductId(e.target.value)}><option value="">All Products</option>{options.products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}{section === "Shows" && <label>Recurring Show <select value={showId} onChange={e => setShowId(e.target.value)}><option value="">All Shows</option>{options.shows.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</div>

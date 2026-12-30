@@ -1,3 +1,4 @@
+import { createBusinessIntelligenceHandler } from "../reporting/businessIntelligenceHandler";
 import { createAccountingRouter } from "../routes/accounting";
 import { expenseTestDatabase } from "../services/businessExpenseTestDatabase";
 import { createReinvestmentHandler } from "../reporting/reinvestmentHandler";
@@ -102,6 +103,11 @@ const inventoryRouter = readableRouter();
 inventoryRouter.use(createReorderPointRouter(async (id) => { reorderUpdates += 1; return id === 1; }));
 
 const reportsRouter = readableRouter("/business-position");
+let intelligenceReads = 0;
+reportsRouter.get("/business-intelligence", createBusinessIntelligenceHandler(async () => {
+  intelligenceReads++;
+  throw new Error("SENSITIVE_TEST_FINANCIAL_FAILURE");
+}));
 let investmentReads = 0;
 reportsRouter.get("/reinvestment", createReinvestmentHandler(async horizon => { investmentReads += 1; return { asOf: "2026-11-22", currentFrom: "2026-10-24", previousFrom: "2026-08-25", horizon, items: [], topOpportunities: [] }; }));
 reportsRouter.get("/explode", () => {
@@ -479,6 +485,24 @@ test("Accounting enforces authentication, origin and CSRF on expense writes",asy
   await agent.delete("/api/accounting/expenses/1").set("Origin",testOrigin).set("X-CSRF-Token",token).send({version:2}).expect(200);
   assert.equal(accountingStore.postings.reduce((n,p)=>n+Number(p.amount),0),0);
   await agent.get("/api/accounting/ledger?range=Custom&from=wrong&to=2026-11-23").expect(400);
+});
+
+test("export requires Admin, rejects parameters before generating and returns private generic errors", async () => {
+  const path = "/api/reports/business-intelligence";
+  const before = intelligenceReads;
+  const denied = await request(app).get(path).expect(401);
+  assert.match(denied.headers["cache-control"], /no-store/);
+  await request(app).get("/api/public/reports/business-intelligence").expect(401);
+  const agent = request.agent(app);
+  await login(agent);
+  await agent.get(path + "?scope=all").expect(400);
+  await agent.get(path + "?from=2020-01-01&from=today").expect(400);
+  await agent.head(path).expect(400);
+  assert.equal(intelligenceReads, before);
+  const failure = await agent.get(path).expect(500);
+  assert.equal(intelligenceReads, before + 1);
+  assert.match(failure.headers["cache-control"], /private, no-store/);
+  assert.doesNotMatch(failure.text, /SENSITIVE_TEST|stack|prisma/i);
 });
 
 test("login rate limiting returns a controlled 429 without account disclosure", async () => {

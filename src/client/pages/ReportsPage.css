@@ -227,3 +227,10 @@
 @media (max-width: 700px) { .what-if-product-picker { align-items: stretch; flex-direction: column; } .what-if-line { grid-template-columns: 1fr 1fr; } .what-if-line-product, .what-if-line-metrics { grid-column: 1 / -1; } .what-if-remove-line { justify-self: start; } .what-if-inventory-impact { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .report-metrics { grid-template-columns: minmax(0, 1fr); } .report-filters label, .report-filters select, .report-filters input { width: 100%; max-width: none; } .what-if-workspace-header { align-items: stretch; } .what-if-workspace-header .primary-button { width: 100%; } }
 @media (max-width: 620px) { .pack-report-heading { align-items: flex-start; flex-direction: column; } }
+
+.reports-page .business-export { display: grid; justify-items: end; gap: 4px; }
+.business-export small { color: var(--text-muted); font-size: 12px; }
+.business-export [role="alert"] { color: var(--danger); }
+@media (max-width: 768px) {
+  .reports-page .business-export { justify-items: start; }
+}

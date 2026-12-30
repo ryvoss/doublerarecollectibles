@@ -1,3 +1,5 @@
+import { generateBusinessIntelligence } from "../reporting/businessIntelligence";
+import { createBusinessIntelligenceHandler } from "../reporting/businessIntelligenceHandler";
 import { loadReinvestment } from "../reporting/loadReinvestment";
 import { createReinvestmentHandler } from "../reporting/reinvestmentHandler";
 import { logServerError } from "../security/logging";
@@ -7,6 +9,7 @@ import { calculateBusinessPosition, captureBusinessPositionSnapshot, projectBusi
 import { aggregatePackPerformance, emptyPackPerformanceSummary, loadPackPerformance } from "../reporting/packPerformance";
 
 const router = Router();
+router.get("/business-intelligence", createBusinessIntelligenceHandler(() => generateBusinessIntelligence(prisma)));
 router.get("/reinvestment", createReinvestmentHandler(horizon =>
   prisma.$transaction(tx => loadReinvestment(tx, horizon), { isolationLevel: "RepeatableRead" })));
 

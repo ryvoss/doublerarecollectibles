@@ -63,6 +63,17 @@ export function calculateSealedInventoryPosition(products: BusinessPositionProdu
   };
 }
 
+export function latestSinglesValuation(visits: {
+  status: string; startedAt: Date | null; finalizedAt: Date | null; visitDate: Date;
+  startingSinglesValue: unknown; endingSinglesValue: unknown;
+}[]) {
+  return visits.map(visit => ({
+    value: visit.status === "ACTIVE" ? Number(visit.startingSinglesValue) : Number(visit.endingSinglesValue),
+    recordedAt: visit.status === "ACTIVE" ? visit.startedAt ?? visit.visitDate : visit.finalizedAt ?? visit.visitDate,
+    source: visit.status === "ACTIVE" ? "ACTIVE_SHOW_START" as const : "FINALIZED_SHOW_END" as const,
+  })).filter(item => Number.isFinite(item.value)).sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime())[0] ?? null;
+}
+
 export async function calculateBusinessPosition(database: Pick<typeof prisma, "$transaction"> = prisma) {
   return database.$transaction(async tx => {
   const [fundGroups, products, visits, credits] = await Promise.all([
@@ -90,11 +101,7 @@ export async function calculateBusinessPosition(database: Pick<typeof prisma, "$
   const singlesFunds = Number(fundGroups.find(group => group.source === "SINGLES")?._sum.amount ?? 0);
   const { sealedInventoryCost, sealedInventoryOnHandCost, sealedInventoryInboundCost, sealedExpectedRetail, missingExpectedPriceProducts, missingExpectedPriceUnits } =
     calculateSealedInventoryPosition(products);
-  const valuation = visits.map(visit => ({
-    value: visit.status === "ACTIVE" ? Number(visit.startingSinglesValue) : Number(visit.endingSinglesValue),
-    recordedAt: visit.status === "ACTIVE" ? visit.startedAt ?? visit.visitDate : visit.finalizedAt ?? visit.visitDate,
-    source: visit.status === "ACTIVE" ? "ACTIVE_SHOW_START" as const : "FINALIZED_SHOW_END" as const,
-  })).filter(item => Number.isFinite(item.value)).sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime())[0] ?? null;
+  const valuation = latestSinglesValuation(visits);
   const supplierCreditBalance = Number(credits._sum.remainingAmount ?? 0);
   const totalBusinessFunds = sealedFunds + singlesFunds;
   const totalBusinessValue = valuation ? totalBusinessFunds + sealedInventoryCost + supplierCreditBalance + valuation.value : null;

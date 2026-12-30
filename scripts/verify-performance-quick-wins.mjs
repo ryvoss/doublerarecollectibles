@@ -38,6 +38,14 @@ const emptyPerformance = revenue => ({totals:{revenue,cogs:0,grossProfit:0,gross
 window.fetch = async (url, init = {}) => {
   const record = {url:String(url), signal:init.signal, method:init.method || 'GET', body:init.body};
   window.requests.push(record);
+  if (url === '/api/reports/business-intelligence') {
+    return new Promise(resolve => {
+      window.completeBI = () => resolve(Response.json({metadata:{schemaVersion:"1.0.0"}}, {
+        headers: { "Content-Disposition": 'attachment; filename="double-rare-business-intelligence-2026-12-30.json"' },
+      }));
+      window.failBI = () => resolve(Response.json({error:"sensitive fixture"}, {status:500}));
+    });
+  }
   if (String(url).startsWith('/api/reports/performance')) {
     if (window.holdPerformance) return new Promise(resolve => window.pending.push(revenue => resolve(Response.json(emptyPerformance(revenue)))));
     return Response.json(emptyPerformance(0));
@@ -169,6 +177,26 @@ try {
   await waitFor("document.querySelector('.report-metrics') && !document.querySelector('[role=alert]')");
   console.log('PASS Reports: filter isolation, performance refresh, abort, stale response, business refresh, error/retry');
 
+  const exportPath = "/api/reports/business-intelligence";
+  assert.equal(await count(exportPath), 0);
+  await evaluate(`window.dl = [];
+    HTMLAnchorElement.prototype.click = function () { window.dl.push(this.download); };
+    document.querySelector('.business-export button').click();
+    document.querySelector('.business-export button').click();`);
+  await waitFor("!!window.completeBI");
+  assert.equal(await count(exportPath), 1);
+  assert.equal(await evaluate("document.querySelector('.business-export button').disabled"), true);
+  await evaluate("window.completeBI()");
+  await waitFor("window.dl.length===1");
+  assert.equal(await evaluate("dl[0]"), "double-rare-business-intelligence-2026-12-30.json");
+  await evaluate("document.querySelector('.business-export button').click()");
+  await waitFor("requests.filter(r=>r.url==='/api/reports/business-intelligence').length===2");
+  await evaluate("window.failBI()");
+  await waitFor("!!document.querySelector('.business-export [role=alert]')");
+  assert.equal(await evaluate("document.body.textContent.includes('sensitive fixture')"), false);
+  assert.equal(await evaluate("document.querySelector('.business-export button').disabled"), false);
+  assert.equal(await evaluate("dl.length"), 1);
+  console.log("PASS BI: explicit download only, single flight, safe filename and local failure");
   const snapshots = "/api/reports/business-position-snapshots?interval=weekly";
   assert.equal(await count(snapshots), 0);
   await evaluate("click('Business Health')");
