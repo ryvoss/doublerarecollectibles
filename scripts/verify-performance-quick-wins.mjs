@@ -115,7 +115,11 @@ window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
 const server = createServer(async (req, res) => {
-  if (/^\/manrope-latin-[\w-]+\.woff2$/.test(req.url)) {
+  if (req.url === "/favicon.svg") {
+    res.setHeader("Content-Type", "image/svg+xml");
+    res.end(await readFile("public/favicon.svg"));
+  }
+  else if (/^\/manrope-latin-[\w-]+\.woff2$/.test(req.url)) {
     res.setHeader("Content-Type", "font/woff2");
     res.end(await readFile(path.join(output, path.basename(req.url))));
   }
@@ -171,10 +175,11 @@ try {
   await call("Network.setBlockedURLs", {urls:["*.woff2"]});
   await call("Page.navigate", {url:`http://127.0.0.1:${server.address().port}`});
   await waitFor("window.ready");
+  const adminRootSize = await evaluate("getComputedStyle(document.documentElement).fontSize");
   await evaluate("mount('root')");
-  await waitFor("document.querySelector('.public-placeholder h1')");
+  await waitFor("document.querySelector('.public-header h1')");
   await waitFor("[...document.fonts].some(face => face.family.includes('Manrope') && face.status === 'error')");
-  assert.equal(await evaluate("document.querySelector('h1').innerText"), "Double Rare Collectibles");
+  assert.equal(await evaluate("document.querySelector('h1').textContent"), "DOUBLE RARE COLLECTIBLES");
   assert.equal(await evaluate("getComputedStyle(document.querySelector('h1')).fontFamily.includes('system-ui')"), true);
   assert.ok((await headingFonts()).some(font => !font.isCustomFont && font.glyphCount > 0));
   await call("Network.setBlockedURLs", {urls:[]});
@@ -184,27 +189,64 @@ try {
   for (const [width, height, route] of [[375, 812, "/"], [820, 1180, "/inventory?q=box"], [1440, 900, "/news/old"], [320, 640, "/unknown"]]) {
     await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
     await evaluate("history.replaceState({}, '', " + JSON.stringify(route) + "); requests=[]; mount('root')");
-    await waitFor("document.querySelector('#root > main > h1')");
+    await waitFor("document.querySelector('#root > .public-site > header h1')");
     await pause(80);
-    assert.equal(await evaluate("document.querySelector('#root').innerText.trim()"), "Double Rare Collectibles");
-    assert.equal(await evaluate("document.querySelectorAll('#root *').length"), 2);
+    assert.equal(await evaluate("document.querySelector('#root').textContent.trim()"), "DOUBLE RARE COLLECTIBLES");
+    assert.equal(await evaluate("document.querySelectorAll('#root nav, #root a, #root button, #root input, #root footer').length"), 0);
+    assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
     assert.equal(await evaluate("requests.length"), 0);
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root main')).backgroundColor"), "rgb(16, 16, 16)");
-    assert.equal(await evaluate("Math.abs(document.querySelector('#root main').getBoundingClientRect().height - innerHeight) < 1"), true);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
+    assert.equal(await evaluate("Math.abs(document.querySelector('#root .public-site').getBoundingClientRect().height - innerHeight) < 1"), true);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.fonts.ready.then(() => true)");
+    await evaluate("document.querySelector('.public-brand img').decode().then(() => true)");
+    const brand = await evaluate(`(() => {
+      const header = document.querySelector('.public-header');
+      const icon = header.querySelector('img');
+      const title = header.querySelector('h1');
+      const image = icon.getBoundingClientRect();
+      const text = title.getBoundingClientRect();
+      return {
+        height: header.offsetHeight,
+        background: getComputedStyle(header).backgroundColor,
+        color: getComputedStyle(title).color,
+        weight: getComputedStyle(title).fontWeight,
+        left: image.left,
+        gap: text.left - image.right,
+        textHeight: text.height,
+        iconWidth: image.width,
+        offset: Math.abs(image.top + image.height / 2 - text.top - text.height / 2),
+        square: image.width === image.height && icon.naturalWidth === icon.naturalHeight,
+        silent: icon.alt === "" && icon.getAttribute("src") === "/favicon.svg",
+        empty: document.querySelector('#root main').childNodes.length === 0,
+      };
+    })()`);
+    assert.ok(brand.height >= (width < 600 ? 56 : 64) && brand.height <= (width < 600 ? 64 : 72));
+    assert.equal(brand.background, "rgb(24, 24, 24)");
+    assert.equal(brand.color, "rgb(242, 242, 242)");
+    assert.equal(brand.weight, "600");
+    assert.ok(brand.square && brand.silent && brand.empty && brand.offset <= 1);
+    assert.ok(Math.abs(brand.left - Math.max(16, width * 0.04, (width - 1152) / 2)) < 1);
+    assert.ok(brand.gap >= 11 && brand.gap <= 13);
+    assert.ok(brand.textHeight < 42);
+    assert.ok(brand.iconWidth >= 36 && brand.iconWidth <= 44);
+    const {nodes} = await call("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(node => node.role.value === "banner"));
+    assert.deepEqual(nodes.filter(node => node.role.value === "heading").map(node => node.name.value),
+      ["DOUBLE RARE COLLECTIBLES"]);
     const fonts = await headingFonts();
     assert.ok(fonts.some(font => font.isCustomFont && font.familyName.includes("Manrope")));
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1')).color"), "rgb(212, 175, 55)");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1 span')).color"), "rgb(212, 175, 55)");
     await evaluate("mount('none')");
     await waitFor("!document.querySelector('#root h1')");
   }
   assert.equal(network.filter(url => url.endsWith(".woff2")).length, 2); // One blocked, one loaded.
   assert.deepEqual(network.filter(url => !url.startsWith('http://127.0.0.1:') || url.includes('/api/')), []);
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gold')"), "");
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).fontSize"), adminRootSize);
   await call("Emulation.clearDeviceMetricsOverride");
   await evaluate("history.replaceState({}, '', '/'); mount('reports')");
-  console.log('PASS placeholder and legacy routes without API requests');
+  console.log('PASS brand header and legacy routes without API requests');
   await waitFor("document.querySelector('.report-metrics')");
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).fontFamily.includes('Manrope')"), false);
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).getPropertyValue('--gold')"), "");

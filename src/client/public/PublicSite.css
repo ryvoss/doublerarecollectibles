@@ -6,6 +6,11 @@
   font-display: swap;
 }
 
+/* Admin CSS can stay loaded after history navigation and sets a 14px root. */
+:root:has(#root > .public-site) {
+  font-size: 100%;
+}
+
 .public-site {
   --page: #101010;
   --surface: #181818;
@@ -23,11 +28,11 @@
   --space-6: 1.5rem;
   --radius: 0.25rem;
   --hairline: 1px solid var(--border);
+  --gutter: clamp(var(--space-4), 4vw, 3rem);
   --content-width: 72rem;
 
   box-sizing: border-box;
   min-height: 100svh;
-  padding: var(--space-4) clamp(var(--space-4), 4vw, 3rem);
   background: var(--page);
   color: var(--text);
   color-scheme: dark;
@@ -60,14 +65,38 @@
   outline-offset: var(--space-1);
 }
 
-.public-placeholder {
-  display: grid;
-  place-items: center;
-  text-align: center;
+.public-header {
+  padding-inline: var(--gutter);
+  background: var(--surface);
+  border-bottom: var(--hairline);
 }
 
-.public-placeholder > h1 {
+.public-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   max-width: var(--content-width);
+  min-height: clamp(3.75rem, 3.25rem + 2vw, 4.25rem);
+  margin-inline: auto;
+  padding-block: var(--space-2);
+}
+
+.public-brand img {
+  width: clamp(2.25rem, 2rem + 1vw, 2.75rem);
+  height: auto;
+  flex: none;
+}
+
+.public-brand h1 {
+  font-size: clamp(1rem, 0.875rem + 0.5vw, 1.125rem);
+  line-height: 1.15;
+  letter-spacing: 0.015em;
+}
+
+.public-brand span {
+  display: block;
+  margin-top: 0.125rem;
   color: var(--gold);
-  font-size: clamp(1.375rem, 1rem + 1.6vw, 2rem);
+  font-size: 0.625em;
+  letter-spacing: 0.14em;
 }

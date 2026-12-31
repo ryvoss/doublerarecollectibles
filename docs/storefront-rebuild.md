@@ -1,8 +1,18 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Header foundation | December 30, 2026
+
+The public root and legacy customer paths now share one normal-flow banner with an empty main landmark. The banner replaces the centered placeholder. Its only content is the [existing square brand icon](../public/favicon.svg) and a single native heading, **DOUBLE RARE COLLECTIBLES**. The unchanged gold D SVG scales proportionally from 36 to 44 pixels. Its empty alt avoids repeating the adjacent business name. There is no link, menu, control, publishing request or session check.
+
+The header uses the dark surface and hairline tokens. The brand row shares the 72rem width limit and fluid gutters with the public foundation. A 12px gap separates the icon from two vertically centered lines of local Manrope at weight 600. The off-white first line scales from 16 to 18px. The gold second line uses 0.625em and 0.14em tracking. A public-only root font-size rule keeps rem sizing consistent when the admin stylesheet has already loaded. It stops applying when the public view unmounts.
+
+The synthetic Chrome checks cover 320, 375, 820 and 1440px widths. The banner including its border measures 61px on phones and 69px on tablet and desktop at default zoom. Checks include SVG decoding and aspect ratio, text alignment, one accessible heading and banner, empty main, no overflow, fallback fonts, local-only requests and admin style isolation. No physical device or production verification.
+
+
+
 ## Public visual foundation | December 30, 2026
 
-The current homepage and legacy browser paths show only the centered business name. This dark theme supersedes the white Phase 0 treatment below. Keep the public view independent of admin CSS and queries. Scope public rules and tokens to .public-site in src/client/public/PublicSite.css. Keep the single React entry and existing admin and API boundaries.
+The original visual foundation used a centered business name. This dark theme supersedes the white Phase 0 treatment below. Keep the public view independent of admin CSS and queries. Scope public rules and tokens to .public-site in src/client/public/PublicSite.css. Keep the single React entry and existing admin and API boundaries.
 
 ### Palette and contrast
 
@@ -21,7 +31,7 @@ Gold against the page is 9.05:1. Across all three dark backgrounds, gold reaches
 
 ### Type and geometry
 
-One unmodified Latin variable Manrope WOFF2 (24,836 bytes, @fontsource-variable/manrope 5.2.8) is bundled locally by Vite. The [SIL Open Font License 1.1](../public/Manrope-OFL.txt) ships alongside the build. Use font-display swap and system-ui, sans-serif fallback. No remote font requests, preloads or font packages. The CSS weight range is 400 through 600. Body text uses 1rem at 400, supporting text 0.875rem and headings 600 with a 1.25 line height. The current heading scales from 1.375rem to 2rem with slight negative tracking.
+One unmodified Latin variable Manrope WOFF2 (24,836 bytes, @fontsource-variable/manrope 5.2.8) is bundled locally by Vite. The [SIL Open Font License 1.1](../public/Manrope-OFL.txt) ships alongside the build. Use font-display swap and system-ui, sans-serif fallback. No remote font requests, preloads or font packages. The CSS weight range is 400 through 600. Body text uses 1rem at 400, supporting text 0.875rem and headings 600 with a 1.25 line height. The original placeholder heading scaled from 1.375rem to 2rem with slight negative tracking.
 
 Use a four-pixel spacing unit with steps 4, 8, 12, 16 and 24 at default text size. Start with fluid gutters, a 72rem content maximum, four-pixel corners and border-box sizing. The background fills the viewport and content may grow or wrap when enlarged.
 
