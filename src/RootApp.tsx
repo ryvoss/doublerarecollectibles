@@ -65,7 +65,7 @@ function RootApp() {
   }, []);
 
   useEffect(() => {
-    document.title = adminPath ? "Admin | Double Rare Collectibles" : "Double Rare Collectibles";
+    if (adminPath) document.title = "Admin | Double Rare Collectibles";
   }, [adminPath]);
 
   useEffect(() => {
@@ -180,7 +180,14 @@ function RootApp() {
     );
   }
 
-  return <PublicSite />;
+  function navigate(path: string) {
+    if (path !== window.location.pathname + window.location.search + window.location.hash) {
+      window.history.pushState({}, "", path);
+      setPathname(path);
+    }
+  }
+
+  return <PublicSite pathname={pathname} onNavigate={navigate} />;
 }
 
 export default RootApp;

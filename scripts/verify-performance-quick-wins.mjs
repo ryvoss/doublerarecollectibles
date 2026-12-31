@@ -111,6 +111,7 @@ window.change = (selector, value) => {
 window.button = (label, scope = document) => [...scope.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label || b.querySelector('strong')?.textContent === label);
 window.click = (label, scope) => { const element = button(label, scope); if (!element) throw Error('Missing button: '+label); element.click(); };
 window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
+if (location.pathname === "/inventory" || location.pathname === "/shows") mount("root");
 window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
@@ -168,7 +169,7 @@ try {
   await call("CSS.enable");
   const headingFonts = async () => {
     const {root: doc} = await call("DOM.getDocument");
-    const {nodeId} = await call("DOM.querySelector", {nodeId:doc.nodeId, selector:"#root h1"});
+    const {nodeId} = await call("DOM.querySelector", {nodeId:doc.nodeId, selector:".public-brand strong"});
     return (await call("CSS.getPlatformFontsForNode", {nodeId})).fonts;
   };
   await call("Network.enable");
@@ -177,22 +178,43 @@ try {
   await waitFor("window.ready");
   const adminRootSize = await evaluate("getComputedStyle(document.documentElement).fontSize");
   await evaluate("mount('root')");
-  await waitFor("document.querySelector('.public-header h1')");
+  await waitFor("document.querySelector('.public-brand strong')");
   await waitFor("[...document.fonts].some(face => face.family.includes('Manrope') && face.status === 'error')");
-  assert.equal(await evaluate("document.querySelector('h1').textContent"), "DOUBLE RARE COLLECTIBLES");
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('h1')).fontFamily.includes('system-ui')"), true);
+  assert.equal(await evaluate("document.querySelector('.public-brand strong').textContent"), "DOUBLE RARE COLLECTIBLES");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.public-brand strong')).fontFamily.includes('system-ui')"), true);
   assert.ok((await headingFonts()).some(font => !font.isCustomFont && font.glyphCount > 0));
   await call("Network.setBlockedURLs", {urls:[]});
   await evaluate("window.ready = false");
   await call("Page.reload", {ignoreCache:true});
   await waitFor("window.ready");
-  for (const [width, height, route] of [[375, 812, "/"], [820, 1180, "/inventory?q=box"], [1440, 900, "/news/old"], [320, 640, "/unknown"]]) {
+  const key = async (key, code) => {
+    const params = {key, windowsVirtualKeyCode: code};
+    await call("Input.dispatchKeyEvent", {type: "rawKeyDown", ...params});
+    if (key === "Enter" || key === " ") {
+      await call("Input.dispatchKeyEvent", {type: "char", ...params, text: key === "Enter" ? "\r" : key});
+    }
+    await call("Input.dispatchKeyEvent", {type: "keyUp", ...params});
+  };
+  const active = "document.querySelector('#public-navigation [aria-current=page]')?.textContent";
+  const expanded = "document.querySelector('.public-menu-toggle').ariaExpanded";
+  for (const [width, height, route, label] of [
+    [375, 812, "/", "Home"], [820, 1180, "/inventory?q=box", "Inventory"],
+    [1440, 900, "/shows/", "Shows"], [320, 640, "/unknown", "Home"],
+  ]) {
     await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
     await evaluate("history.replaceState({}, '', " + JSON.stringify(route) + "); requests=[]; mount('root')");
-    await waitFor("document.querySelector('#root > .public-site > header h1')");
+    await waitFor("document.querySelector('#root > .public-site > header .public-brand')");
     await pause(80);
-    assert.equal(await evaluate("document.querySelector('#root').textContent.trim()"), "DOUBLE RARE COLLECTIBLES");
-    assert.equal(await evaluate("document.querySelectorAll('#root nav, #root a, #root button, #root input, #root footer').length"), 0);
+    assert.equal(await evaluate("document.querySelector('.public-brand').textContent.trim()"), "DOUBLE RARE COLLECTIBLES");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#root nav a')].map(a => [a.textContent, a.getAttribute('href')])"),
+      [["Home", "/"], ["Inventory", "/inventory"], ["Shows", "/shows"]]);
+    assert.equal(await evaluate(active), label);
+    assert.equal(await evaluate("document.title"), label === "Home" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles");
+    assert.equal(await evaluate("document.querySelector('.public-brand').pathname"), "/");
+    assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), label === "Home" ? 0 : 1);
+    assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), label === "Home" ? "" : label);
+    assert.equal(await evaluate("document.querySelector('.public-menu-toggle').offsetWidth > 0"), width < 640);
+    assert.equal(await evaluate("document.querySelector('#root nav').offsetWidth > 0"), width >= 640);
     assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
@@ -203,7 +225,7 @@ try {
     const brand = await evaluate(`(() => {
       const header = document.querySelector('.public-header');
       const icon = header.querySelector('img');
-      const title = header.querySelector('h1');
+      const title = header.querySelector('strong');
       const image = icon.getBoundingClientRect();
       const text = title.getBoundingClientRect();
       return {
@@ -218,35 +240,92 @@ try {
         offset: Math.abs(image.top + image.height / 2 - text.top - text.height / 2),
         square: image.width === image.height && icon.naturalWidth === icon.naturalHeight,
         silent: icon.alt === "" && icon.getAttribute("src") === "/favicon.svg",
-        empty: document.querySelector('#root main').childNodes.length === 0,
       };
     })()`);
     assert.ok(brand.height >= (width < 600 ? 56 : 64) && brand.height <= (width < 600 ? 64 : 72));
     assert.equal(brand.background, "rgb(24, 24, 24)");
     assert.equal(brand.color, "rgb(242, 242, 242)");
     assert.equal(brand.weight, "600");
-    assert.ok(brand.square && brand.silent && brand.empty && brand.offset <= 1);
+    assert.ok(brand.square && brand.silent && brand.offset <= 1);
     assert.ok(Math.abs(brand.left - Math.max(16, width * 0.04, (width - 1152) / 2)) < 1);
     assert.ok(brand.gap >= 11 && brand.gap <= 13);
     assert.ok(brand.textHeight < 42);
     assert.ok(brand.iconWidth >= 36 && brand.iconWidth <= 44);
+    if (width < 640) {
+      await evaluate("document.querySelector('.public-menu-toggle').focus()");
+      await key("Enter", 13);
+      await waitFor(expanded + " === 'true'");
+      await key("Tab", 9);
+      assert.equal(await evaluate("document.activeElement.textContent"), "Home");
+      await key("Escape", 27);
+      await waitFor(expanded + " === 'false'");
+      assert.equal(await evaluate("document.activeElement.matches('.public-menu-toggle')"), true);
+      await key(" ", 32);
+      await waitFor(expanded + " === 'true'");
+      assert.ok(await evaluate("document.querySelector('#root nav').offsetTop >= document.querySelector('.public-brand').getBoundingClientRect().bottom"));
+    } else {
+      assert.ok(await evaluate("Math.abs(document.querySelector('#root nav').getBoundingClientRect().right + document.querySelector('.public-brand').getBoundingClientRect().left - innerWidth) < 1"));
+    }
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('nav [aria-current]')).color"), "rgb(212, 175, 55)");
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     const {nodes} = await call("Accessibility.getFullAXTree");
     assert.ok(nodes.some(node => node.role.value === "banner"));
     assert.deepEqual(nodes.filter(node => node.role.value === "heading").map(node => node.name.value),
-      ["DOUBLE RARE COLLECTIBLES"]);
+      label === "Home" ? [] : [label]);
+    assert.ok(nodes.some(node => node.role.value === "navigation" && node.name.value === "Primary"));
     const fonts = await headingFonts();
     assert.ok(fonts.some(font => font.isCustomFont && font.familyName.includes("Manrope")));
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1 span')).color"), "rgb(212, 175, 55)");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.public-brand span')).color"), "rgb(212, 175, 55)");
+    if (width === 375) {
+      await key("Tab", 9);
+      await key("Tab", 9);
+      await key("Enter", 13);
+      await waitFor("location.pathname === '/inventory' && document.querySelector('main h1')?.innerText === 'Inventory'");
+      assert.equal(await evaluate(expanded), "false");
+      await waitFor("document.activeElement.matches('main')");
+      await evaluate("document.querySelector('.public-menu-toggle').click()");
+      await waitFor(expanded + " === 'true'");
+      await evaluate("document.querySelector('nav a[href=\"/shows\"]').click()");
+      await waitFor(active + " === 'Shows'");
+      assert.equal(await evaluate(expanded), "false");
+      await evaluate("document.querySelector('.public-menu-toggle').click()");
+      await waitFor(expanded + " === 'true'");
+      await evaluate("history.back()");
+      await waitFor(active + " === 'Inventory'");
+      await waitFor(expanded + " === 'false'");
+      await evaluate("history.forward()");
+      await waitFor(active + " === 'Shows'");
+      await evaluate("document.querySelector('.public-brand').click()");
+      await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+    }
+    assert.equal(await evaluate("requests.length"), 0);
     await evaluate("mount('none')");
-    await waitFor("!document.querySelector('#root h1')");
+    await waitFor("!document.querySelector('#root .public-site')");
   }
   assert.equal(network.filter(url => url.endsWith(".woff2")).length, 2); // One blocked, one loaded.
+  const publicOrigin = "http://127.0.0.1:" + server.address().port;
+  for (const route of ["/inventory", "/shows"]) {
+    const expected = route === "/inventory" ? "Inventory" : "Shows";
+    await evaluate("window.ready = false");
+    await call("Page.navigate", {url: publicOrigin + route});
+    await waitFor("window.ready && document.querySelector('main h1')?.innerText === " + JSON.stringify(expected));
+    await evaluate("window.ready = false");
+    await call("Page.reload", {ignoreCache:true});
+    await waitFor("window.ready && " + active + " === " + JSON.stringify(expected));
+    assert.equal(await evaluate("document.querySelector('main h1').innerText"), expected);
+    assert.equal(await evaluate("requests.length"), 0);
+    assert.equal(await evaluate("document.title"), expected + " | Double Rare Collectibles");
+  }
+  await evaluate("document.querySelector('nav a').click()");
+  await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+  await evaluate("mount('none')");
+  await waitFor("!document.querySelector('#root .public-site')");
   assert.deepEqual(network.filter(url => !url.startsWith('http://127.0.0.1:') || url.includes('/api/')), []);
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gold')"), "");
   assert.equal(await evaluate("getComputedStyle(document.documentElement).fontSize"), adminRootSize);
   await call("Emulation.clearDeviceMetricsOverride");
   await evaluate("history.replaceState({}, '', '/'); mount('reports')");
-  console.log('PASS brand header and legacy routes without API requests');
+  console.log('PASS public navigation, keyboard, history and layout without API requests');
   await waitFor("document.querySelector('.report-metrics')");
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).fontFamily.includes('Manrope')"), false);
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).getPropertyValue('--gold')"), "");

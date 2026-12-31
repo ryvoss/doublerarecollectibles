@@ -1,8 +1,24 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Navigation and page framework | December 30, 2026
+
+The approved customer MVP has two goals: browse current inventory and find upcoming shows. This phase establishes the routes and page layout. Live inventory and show records remain deferred.
+
+| Primary link | Path | Current main content |
+| --- | --- | --- |
+| Home | / | Empty |
+| Inventory | /inventory | Inventory heading only |
+| Shows | /shows | Shows heading only |
+
+The original icon and two-line wordmark now form a single Home link. Native links preserve modified clicks and direct addresses. The current primary link has a gold underline and aria-current="page". From 40rem up, the brand and navigation share a single row in the 72rem container. Below that breakpoint, a 44px Menu button expands the same navigation below the brand in document flow. Enter and Space toggle the button, Tab moves through links, and Escape closes the menu and restores button focus. Choosing a destination closes the menu and focuses the named main landmark.
+
+RootApp keeps its existing admin gate, pathname normalization and popstate listener. Ordinary public clicks use pushState. PublicSite selects HomePage, InventoryPage or ShowsPage and sets the document title. The brand is separate from each page heading. A trailing slash or query string does not change the selected page. Other public browser paths still fall back to Home. The existing SPA fallback serves direct loads and refreshes. No customer API, authentication probe, inventory query or Show query is needed. The existing protected admin and media policies stay in force.
+
+The loopback Chrome fixture checks 320, 375, 820 and 1440px layouts, real anchors, keyboard focus, expanded and current states, headings, direct loads and refreshes, history traversal, overflow, local fonts, network isolation and admin regressions. The fixture uses synthetic responses. Physical devices and production routing remain outside this check.
+
 ## Header foundation | December 30, 2026
 
-The public root and legacy customer paths now share one normal-flow banner with an empty main landmark. The banner replaces the centered placeholder. Its only content is the [existing square brand icon](../public/favicon.svg) and a single native heading, **DOUBLE RARE COLLECTIBLES**. The unchanged gold D SVG scales proportionally from 36 to 44 pixels. Its empty alt avoids repeating the adjacent business name. There is no link, menu, control, publishing request or session check.
+Before navigation, the public root and legacy customer paths shared one normal-flow banner with an empty main landmark. The banner replaces the centered placeholder. Its only content was the [existing square brand icon](../public/favicon.svg) and a single native heading, **DOUBLE RARE COLLECTIBLES**. The unchanged gold D SVG scales proportionally from 36 to 44 pixels. Its empty alt avoids repeating the adjacent business name. This initial version preceded the navigation above.
 
 The header uses the dark surface and hairline tokens. The brand row shares the 72rem width limit and fluid gutters with the public foundation. A 12px gap separates the icon from two vertically centered lines of local Manrope at weight 600. The off-white first line scales from 16 to 18px. The gold second line uses 0.625em and 0.14em tracking. A public-only root font-size rule keeps rem sizing consistent when the admin stylesheet has already loaded. It stops applying when the public view unmounts.
 
