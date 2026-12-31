@@ -113,7 +113,7 @@ window.click = (label, scope) => { const element = button(label, scope); if (!el
 window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
 if (location.pathname === "/inventory" || location.pathname === "/shows") mount("root");
 window.ready = true;
-`, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
+`, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.DEV': 'true' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
 const server = createServer(async (req, res) => {
   if (req.url === "/favicon.svg") {
@@ -211,14 +211,16 @@ try {
     assert.equal(await evaluate(active), label);
     assert.equal(await evaluate("document.title"), label === "Home" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles");
     assert.equal(await evaluate("document.querySelector('.public-brand').pathname"), "/");
-    assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), label === "Home" ? 0 : 1);
+    if (label !== "Inventory") {
+      assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), label === "Home" ? 0 : 1);
+    }
     assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), label === "Home" ? "" : label);
     assert.equal(await evaluate("document.querySelector('.public-menu-toggle').offsetWidth > 0"), width < 640);
     assert.equal(await evaluate("document.querySelector('#root nav').offsetWidth > 0"), width >= 640);
     assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
-    assert.equal(await evaluate("Math.abs(document.querySelector('#root .public-site').getBoundingClientRect().height - innerHeight) < 1"), true);
+    assert.equal(await evaluate("document.querySelector('#root .public-site').offsetHeight >= innerHeight"), true);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate("document.querySelector('.public-brand img').decode().then(() => true)");
@@ -247,7 +249,7 @@ try {
     assert.equal(brand.color, "rgb(242, 242, 242)");
     assert.equal(brand.weight, "600");
     assert.ok(brand.square && brand.silent && brand.offset <= 1);
-    assert.ok(Math.abs(brand.left - Math.max(16, width * 0.04, (width - 1152) / 2)) < 1);
+    assert.ok(Math.abs(brand.left - Math.max(16, width * 0.04, ((await evaluate("document.documentElement.clientWidth")) - 1152) / 2)) < 1);
     assert.ok(brand.gap >= 11 && brand.gap <= 13);
     assert.ok(brand.textHeight < 42);
     assert.ok(brand.iconWidth >= 36 && brand.iconWidth <= 44);
@@ -264,13 +266,13 @@ try {
       await waitFor(expanded + " === 'true'");
       assert.ok(await evaluate("document.querySelector('#root nav').offsetTop >= document.querySelector('.public-brand').getBoundingClientRect().bottom"));
     } else {
-      assert.ok(await evaluate("Math.abs(document.querySelector('#root nav').getBoundingClientRect().right + document.querySelector('.public-brand').getBoundingClientRect().left - innerWidth) < 1"));
+      assert.ok(await evaluate("Math.abs(document.querySelector('#root nav').getBoundingClientRect().right + document.querySelector('.public-brand').getBoundingClientRect().left - document.documentElement.clientWidth) < 1"));
     }
     assert.equal(await evaluate("getComputedStyle(document.querySelector('nav [aria-current]')).color"), "rgb(212, 175, 55)");
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     const {nodes} = await call("Accessibility.getFullAXTree");
     assert.ok(nodes.some(node => node.role.value === "banner"));
-    assert.deepEqual(nodes.filter(node => node.role.value === "heading").map(node => node.name.value),
+    assert.deepEqual(nodes.filter(node => node.role.value === "heading" && node.properties.some(p => p.name === "level" && p.value.value === 1)).map(node => node.name.value),
       label === "Home" ? [] : [label]);
     assert.ok(nodes.some(node => node.role.value === "navigation" && node.name.value === "Primary"));
     const fonts = await headingFonts();
@@ -316,6 +318,57 @@ try {
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("document.title"), expected + " | Double Rare Collectibles");
   }
+  await evaluate("document.querySelector('nav a[href=\"/inventory\"]').click()");
+  await waitFor("document.querySelectorAll('.store-product').length === 10");
+  await evaluate("Promise.all([document.fonts.ready, ...Array.from(document.querySelectorAll('.store-product img'), i => i.decode())]).then(() => true)");
+  for (const [width, columns, sidebar] of [
+    [320, 2, false], [375, 2, false], [390, 2, false], [768, 3, false],
+    [1024, 3, true], [1440, 4, true], [1920, 4, true],
+  ]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height: 920, deviceScaleFactor: 1, mobile: false});
+    const metrics = await evaluate('(' + (() => {
+      const catalog = document.querySelector('.store-catalog');
+      const grid = catalog.querySelector('ul');
+      const cards = [...grid.children];
+      const bounds = cards.map(card => card.getBoundingClientRect());
+      const boxes = cards.map(card => card.querySelector('.store-product-image').getBoundingClientRect());
+      const aligned = ['h2', 'strong', '.store-availability'].every(selector =>
+        cards.every((card, i) => {
+          const first = bounds.findIndex(rect => rect.top === bounds[i].top);
+          const top = node => node.querySelector(selector).getBoundingClientRect().top;
+          return Math.abs(top(cards[first]) - top(card)) < 1;
+        }));
+      return {
+        columns: bounds.filter(rect => rect.top === bounds[0].top).length,
+        sidebar: catalog.querySelector('aside').offsetWidth,
+        filters: catalog.querySelector('button').offsetWidth,
+        square: boxes.every(box => Math.abs(box.width - box.height) < 1 && box.width > 100),
+        contained: [...grid.querySelectorAll('img')].every(img => getComputedStyle(img).objectFit === 'contain'),
+        proportions: new Set([...grid.querySelectorAll('img')].map(img => img.naturalWidth / img.naturalHeight)).size,
+        missing: [...grid.querySelectorAll('.store-product-image')].filter(el => el.innerText === 'Image unavailable').length,
+        aligned,
+        overflow: document.documentElement.scrollWidth > innerWidth || [...catalog.querySelectorAll('li, h2, strong, span')].some(el => el.scrollWidth > el.clientWidth + 1),
+        inert: !catalog.querySelector('a, :enabled, [tabindex]'),
+        count: catalog.querySelector('.store-results > p').innerText,
+        longest: Math.max(...cards.map(card => card.querySelector('h2').offsetHeight)),
+        image: boxes[0].width,
+        heights: boxes.map(box => box.height).join(" "),
+      };
+    }).toString() + ')()');
+    console.log('Inventory fixture', width, metrics);
+    assert.equal(metrics.columns, columns);
+    assert.equal(metrics.sidebar, sidebar ? 208 : 0);
+    assert.equal(metrics.filters > 0, !sidebar);
+    assert.ok(metrics.square && metrics.contained && metrics.aligned && metrics.inert);
+    assert.equal(metrics.overflow, false);
+    assert.equal(metrics.proportions, 3);
+    assert.equal(metrics.missing, 2);
+    assert.match(metrics.count, /^10 products/);
+    assert.ok(metrics.longest > 30);
+    assert.equal(await evaluate("requests.length"), 0);
+  }
+  await call("Emulation.clearDeviceMetricsOverride");
+  console.log("PASS Inventory layout using isolated products and zero API requests");
   await evaluate("document.querySelector('nav a').click()");
   await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
   await evaluate("mount('none')");
