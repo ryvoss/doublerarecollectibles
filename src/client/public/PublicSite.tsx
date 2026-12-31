@@ -5,6 +5,9 @@ import InventoryPage from "./InventoryPage";
 import ProductPage from "./ProductPage";
 import { products } from "./inventoryFixtures";
 import ShowsPage from "./ShowsPage";
+import ShowDetailPage from "./ShowDetailPage";
+import { showsForPreview } from "./showFixtures";
+import { chicagoDay } from "./showSchedule";
 import "./PublicSite.css";
 
 const pages = [
@@ -20,10 +23,16 @@ type PublicSiteProps = {
 };
 
 export default function PublicSite({ pathname, search, onNavigate }: PublicSiteProps) {
-  const detail = pathname.startsWith("/inventory/");
-  const product = detail ? products.find(item => pathname === "/inventory/" + item.slug) : undefined;
-  const page = pages.find(item => item.path === (detail ? "/inventory" : pathname)) ?? pages[0]!;
-  const label = detail ? product?.name ?? "Product Not Found" : page.label;
+  const productDetail = pathname.startsWith("/inventory/");
+  const showDetail = pathname.startsWith("/shows/");
+  const detail = productDetail || showDetail;
+  const product = productDetail ? products.find(item => pathname === "/inventory/" + item.slug) : undefined;
+  const today = chicagoDay(new Date());
+  const show = showDetail ? showsForPreview?.(today).find(item => pathname === "/shows/" + item.slug) : undefined;
+  const parent = showDetail ? "/shows" : productDetail ? "/inventory" : pathname;
+  const page = pages.find(item => item.path === parent) ?? pages[0]!;
+  const label = showDetail ? show?.name ?? "Show Not Found"
+    : productDetail ? product?.name ?? "Product Not Found" : page.label;
   const Page = page.component;
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
@@ -38,8 +47,12 @@ export default function PublicSite({ pathname, search, onNavigate }: PublicSiteP
         && typeof history.state?.inventoryScroll === "number";
       const card = returning ? document.getElementById("product-" + previous.slice("/inventory/".length)) : null;
       const back = detail ? main.current?.querySelector<HTMLAnchorElement>(".store-back") : null;
-      (card ?? back ?? main.current)?.focus({ preventScroll: true });
-      window.scrollTo(0, pathname === "/inventory" ? history.state?.inventoryScroll ?? 0 : 0);
+      const savedShow = pathname === "/shows" && typeof history.state?.showSlug === "string"
+        && typeof history.state?.showsScroll === "number";
+      const row = savedShow ? document.getElementById("show-" + history.state.showSlug) : null;
+      (card ?? row ?? back ?? main.current)?.focus({ preventScroll: true });
+      const scroll = pathname === "/inventory" ? history.state?.inventoryScroll : row ? history.state.showsScroll : 0;
+      window.scrollTo(0, scroll ?? 0);
     }
   }, [detail, label, page, pathname]);
 
@@ -52,7 +65,9 @@ export default function PublicSite({ pathname, search, onNavigate }: PublicSiteP
     <div className="public-site">
       <PublicHeader key={pathname} page={page} onNavigate={navigate} />
       <main ref={main} tabIndex={-1} aria-label={label}>
-        {detail ? (
+        {showDetail ? (
+          <ShowDetailPage show={show} today={today} onNavigate={onNavigate} />
+        ) : productDetail ? (
           <ProductPage key={pathname} product={product} onNavigate={onNavigate} />
         ) : (
           <Page search={search} onNavigate={onNavigate} />

@@ -111,7 +111,7 @@ window.change = (selector, value) => {
 window.button = (label, scope = document) => [...scope.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label || b.querySelector('strong')?.textContent === label);
 window.click = (label, scope) => { const element = button(label, scope); if (!element) throw Error('Missing button: '+label); element.click(); };
 window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
-if (location.pathname.startsWith("/inventory/") || location.pathname === "/inventory" || location.pathname === "/shows") mount("root");
+if (location.pathname.startsWith("/inventory/") || location.pathname === "/inventory" || location.pathname === "/shows" || location.pathname.startsWith("/shows/")) mount("root");
 window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.DEV': 'true' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
@@ -211,17 +211,18 @@ try {
     assert.equal(await evaluate(active), label);
     assert.equal(await evaluate("document.title"), label === "Home" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles");
     assert.equal(await evaluate("document.querySelector('.public-brand').pathname"), "/");
-    if (label !== "Inventory") {
-      assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), label === "Home" ? 0 : 1);
-    }
-    assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), label === "Home" ? "" : label);
+    if (label === "Home") assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), 0);
+    const heading = label === "Shows" ? "Upcoming Shows" : label;
+    assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), label === "Home" ? "" : heading);
     assert.equal(await evaluate("document.querySelector('.public-menu-toggle').offsetWidth > 0"), width < 640);
     assert.equal(await evaluate("document.querySelector('#root nav').offsetWidth > 0"), width >= 640);
     assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
     const pageHeight = await evaluate("document.querySelector('#root .public-site').offsetHeight");
-    assert.ok(label === "Inventory" ? pageHeight > height : pageHeight === height);
+    if (label === "Inventory") assert.ok(pageHeight > height);
+    else if (label === "Home") assert.equal(pageHeight, height);
+    else assert.ok(pageHeight >= height);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate("document.querySelector('.public-brand img').decode().then(() => true)");
@@ -274,7 +275,7 @@ try {
     const {nodes} = await call("Accessibility.getFullAXTree");
     assert.ok(nodes.some(node => node.role.value === "banner"));
     assert.deepEqual(nodes.filter(node => node.role.value === "heading" && node.properties.some(p => p.name === "level" && p.value.value === 1)).map(node => node.name.value),
-      label === "Home" ? [] : [label]);
+      label === "Home" ? [] : [heading]);
     assert.ok(nodes.some(node => node.role.value === "navigation" && node.name.value === "Primary"));
     const fonts = await headingFonts();
     assert.ok(fonts.some(font => font.isCustomFont && font.familyName.includes("Manrope")));
@@ -309,17 +310,163 @@ try {
   const publicOrigin = "http://127.0.0.1:" + server.address().port;
   for (const route of ["/inventory", "/shows"]) {
     const expected = route === "/inventory" ? "Inventory" : "Shows";
+    const heading = expected === "Shows" ? "Upcoming Shows" : expected;
     await evaluate("window.ready = false");
     await call("Page.navigate", {url: publicOrigin + route});
-    await waitFor("window.ready && document.querySelector('main h1')?.innerText === " + JSON.stringify(expected));
+    await waitFor("window.ready && document.querySelector('main h1')?.innerText === " + JSON.stringify(heading));
     await evaluate("window.ready = false");
     await call("Page.reload", {ignoreCache:true});
     await waitFor("window.ready && " + active + " === " + JSON.stringify(expected));
-    assert.equal(await evaluate("document.querySelector('main h1').innerText"), expected);
+    assert.equal(await evaluate("document.querySelector('main h1').innerText"), heading);
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("document.title"), expected + " | Double Rare Collectibles");
   }
-  await evaluate("document.querySelector('nav a[href=\"/inventory\"]').click()");
+  for (const width of [320, 375, 390, 768, 1024, 1440, 1920]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: false});
+    const schedule = await evaluate('(' + (() => {
+      const rows = [...document.querySelectorAll('.store-show')];
+      const dates = rows.map(row => row.querySelector('time').dateTime);
+      const bounds = rows.map(row => row.getBoundingClientRect());
+      const groups = [...document.querySelectorAll('.store-shows section')];
+      const month = new Intl.DateTimeFormat("en-US", {month:"long", year:"numeric", timeZone:"UTC"});
+      return {
+        dates, names: rows.map(row => row.querySelector('h3').innerText),
+        next: document.querySelector('.store-next-show h3').innerText,
+        grouped: groups.slice(1).every(group => [...group.querySelectorAll('li')].every(row =>
+          month.format(new Date(row.querySelector('time').dateTime)) === group.querySelector('h2').textContent)),
+        sizes: groups.map(group => group.querySelectorAll('li').length),
+        ranges: rows.filter(row => row.querySelectorAll('time').length === 2).length,
+        simple: rows.find(row => row.querySelector('h3').innerText === 'Community Card Exchange').querySelectorAll('p').length,
+        links: rows.map(row => row.querySelector('h3 a').pathname),
+        actions: document.querySelectorAll('main button, main input, main [tabindex]').length,
+        fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth &&
+          rows.every((row, i) => (!i || bounds[i].top >= bounds[i-1].bottom - 1) &&
+            row.scrollWidth <= row.clientWidth && row.querySelector('h3').scrollHeight <= row.querySelector('h3').offsetHeight + 1),
+      };
+    }).toString() + ')()');
+    assert.deepEqual(schedule.dates, [...schedule.dates].sort());
+    assert.equal(schedule.next, "Lakeside Card Show");
+    assert.equal(new Set(schedule.links).size, 6);
+    assert.equal(schedule.names.filter(name => name === schedule.next).length, 2);
+    assert.ok(schedule.links.every(path => /^\/shows\/[a-z0-9-]+$/.test(path)));
+    assert.deepEqual(schedule.links.filter((_, i) => schedule.names[i] === schedule.next),
+      ["/shows/lakeside-madison-01", "/shows/lakeside-madison-02"]);
+    assert.deepEqual(schedule.sizes, [1, 3, 2]);
+    assert.ok(schedule.fits && schedule.grouped, "Show rows must fit and stay grouped at " + width);
+    assert.equal(schedule.ranges, 2);
+    assert.equal(schedule.simple, 1);
+    assert.equal(schedule.actions, 0);
+    assert.equal(await evaluate("requests.length"), 0);
+  }
+  await call("Emulation.clearDeviceMetricsOverride");
+  const showTree = await call("Accessibility.getFullAXTree");
+  const showRoles = showTree.nodes.map(node => node.role.value);
+  assert.equal(showRoles.filter(role => role === "listitem").length, 6);
+  assert.equal(showRoles.filter(role => role === "list").length, 3);
+  assert.equal(await evaluate("document.querySelectorAll('main h3').length"), 6);
+  assert.equal(await evaluate("document.querySelectorAll('main time[datetime]').length"), 8);
+  const eventLinks = showTree.nodes.filter(node => node.role.value === "link" && node.name.value.includes("Lakeside Card Show"));
+  assert.equal(new Set(eventLinks.map(node => node.name.value)).size, 2);
+  const rangeLink = showTree.nodes.find(node => node.role.value === "link" && node.name.value.startsWith("Midwest Trading"));
+  assert.match(rangeLink.name.value, /[0-9]{4} to .+, [0-9]{4}$/);
+  console.log("PASS Upcoming Shows ordering, groups, responsive rows, optional fields and zero requests");
+  await call("Emulation.setDeviceMetricsOverride", {width:375, height:500, deviceScaleFactor:1, mobile:false});
+  const showBack = "document.querySelector('.store-show-detail .store-back')";
+  const showArticle = "document.querySelector('.store-show-detail article')";
+  const showTitle = "document.querySelector('.store-show-detail h1')?.innerText";
+  const showLink = "document.querySelector('.store-show:last-child a[href$=madison-02]')";
+  await evaluate(showLink + ".focus()");
+  await evaluate("window.scrollTo(0,document.documentElement.scrollHeight)");
+  await pause(100);
+  const showPosition = await evaluate("scrollY");
+  assert.ok(showPosition > 100);
+  await key("Enter", 13);
+  await waitFor(showArticle + " && document.activeElement === " + showBack);
+  assert.equal(await evaluate("location.pathname"), "/shows/lakeside-madison-02");
+  assert.equal(await evaluate(active), "Shows");
+  assert.ok(await evaluate("document.querySelector('article').innerText.includes('Madison Collectors Hall')"));
+  assert.equal(await evaluate("document.querySelectorAll('article a[target]').length"), 0);
+  const restoredShows = async () => {
+    await waitFor("document.querySelector('.store-shows') && Math.abs(scrollY - " + showPosition + ") < 2");
+    assert.equal(await evaluate("document.activeElement === " + showLink), true);
+  };
+  await evaluate("history.back()");
+  await restoredShows();
+  await evaluate("history.forward()");
+  await waitFor(showArticle);
+  await evaluate("window.ready = false");
+  await call("Page.reload", {ignoreCache:true});
+  await waitFor("window.ready && " + showArticle);
+  await evaluate(showBack + ".click()");
+  await restoredShows();
+  await evaluate("document.querySelector('.public-menu-toggle').click()");
+  await evaluate("document.querySelector('#public-navigation a[href$=inventory]').click()");
+  await waitFor("location.pathname === '/inventory' && document.querySelector('.store-grid')");
+  await evaluate("history.back()");
+  await restoredShows();
+  await evaluate("document.querySelector('.store-next-show a').click()");
+  await waitFor("location.pathname === '/shows/lakeside-madison-01' && " + showArticle);
+  assert.equal(await evaluate(active), "Shows");
+  assert.equal(await evaluate("document.querySelectorAll('article time').length"), 1);
+  assert.equal(await evaluate("document.querySelector('article h2').innerText"), "Lakeside Community Hall");
+  const detailsText = await evaluate("document.querySelector('.store-show-detail article').innerText");
+  for (const field of ["Preview data", "9 AM to 3 PM local time", "Free admission", "Table 18", "east entrance", "Madison, WI 53703"]) {
+    assert.ok(detailsText.includes(field), "Expected show information: " + field);
+  }
+  const destinations = await evaluate("[...document.querySelectorAll('article a')].map(a=>[a.innerText,a.href,a.target,a.rel])");
+  assert.equal(destinations.length, 3);
+  assert.equal(destinations[0][0], "Get Directions");
+  const mapUrl = new URL(destinations[0][1]);
+  assert.equal(mapUrl.origin, "https://www.google.com");
+  assert.equal(mapUrl.searchParams.get("query"), "151 Example Street, Madison, WI 53703");
+  assert.equal(destinations[1][0], "Official Event Website");
+  assert.equal(destinations[1][1], "https://example.org/");
+  for (const [, , target, rel] of destinations.slice(0,2)) {
+    assert.equal(target, "_blank");
+    assert.equal(rel, "noopener noreferrer");
+  }
+  assert.equal(destinations[2][0], "Browse Inventory");
+  assert.equal(destinations[2][1], publicOrigin + "/inventory");
+  assert.equal(await evaluate("requests.length"), 0);
+  for (const width of [320, 375, 390, 768, 1024, 1440]) {
+    await call("Emulation.setDeviceMetricsOverride", {width,height:900,deviceScaleFactor:1,mobile:false});
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
+    assert.ok(await evaluate("[...document.querySelectorAll('main a')].every(el=>el.offsetHeight >= 44)"));
+    assert.equal(await evaluate("document.querySelectorAll('article time').length"), 1);
+  }
+  const {nodes: detailNodes} = await call("Accessibility.getFullAXTree");
+  assert.ok(detailNodes.some(node => node.role.value === "heading" && node.name.value === "Lakeside Card Show"));
+  assert.equal(await evaluate("document.querySelectorAll('main button, main form, main iframe').length"), 0);
+  for (const slug of ["riverfront-weekend-01", "community-card-exchange-01", "old-town-exchange-01", "unknown", "invalid/nested"]) {
+    await evaluate("window.ready = false");
+    await call("Page.navigate", {url:publicOrigin + "/shows/" + slug});
+    await waitFor("window.ready && " + showTitle);
+    assert.equal(await evaluate(active), "Shows");
+    assert.equal(await evaluate(showBack + ".pathname"), "/shows");
+    if (slug === "riverfront-weekend-01") {
+      assert.equal(await evaluate("document.querySelectorAll('article time').length"), 2);
+      assert.match(await evaluate("document.querySelector('article').innerText"), /B12/);
+      assert.equal(await evaluate("document.querySelectorAll('article a[target]').length"), 1);
+    } else if (slug === "community-card-exchange-01") {
+      assert.equal(await evaluate("document.querySelectorAll('article section, article a[target]').length"), 0);
+    } else if (slug === "old-town-exchange-01") {
+      assert.match(await evaluate("document.querySelector('.store-show-status').innerText"), /^Past show/);
+    } else {
+      assert.equal(await evaluate(showTitle), "Show Not Found");
+      assert.equal(await evaluate(showArticle), null);
+    }
+    assert.equal(await evaluate("requests.length"), 0);
+  }
+  await evaluate(showBack + ".click()");
+  await waitFor("location.pathname === '/shows' && document.querySelectorAll('.store-show').length === 6");
+  assert.equal(await evaluate("scrollY"), 0);
+  await evaluate("document.querySelector('.store-next-show a').click()");
+  await waitFor(showArticle);
+  await evaluate("window.beforeShowBrowse = performance.timeOrigin; document.querySelector('.store-show-inventory a').click()");
+  await waitFor("location.pathname === '/inventory' && document.querySelector('.store-grid')");
+  assert.equal(await evaluate("requests.length"), 0);
+  assert.equal(await evaluate("window.beforeShowBrowse === performance.timeOrigin"), true);
+  console.log("PASS Show links, direct loads, repeated occurrences, history, dates, secure external actions and missing pages");
   await waitFor("document.querySelectorAll('.store-product').length === 12");
   await evaluate("window.scrollTo(0, 0)");
   await evaluate("Promise.all([document.fonts.ready, ...Array.from(document.querySelectorAll('.store-product img'), i => i.decode())]).then(() => true)");

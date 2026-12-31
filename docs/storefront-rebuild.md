@@ -1,5 +1,62 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Phase 5.3 | Shows MVP polish
+
+Show links now announce the full weekday, date and year for each endpoint, including ranges across New Year. The compact visible date block stays the same. Opening a show saves its occurrence slug with the list position on that history entry. Browser Back can restore the originating link and scroll position even after leaving the restored list for Inventory. A fresh visit starts at the top.
+
+The schedule review confirmed chronological ordering, one featured occurrence, start-month grouping, inclusive Chicago dates, omission of unavailable details and exclusion of past events. Shows and Inventory share the same heading size, spacing, focus treatment and Back link conventions.
+
+### Future Show Management boundary
+
+The owner will maintain all public fields once in existing admin Show Management, the authoritative source. Each occurrence must be independently editable and publishable, including its dates, hours, venue, address, admission, website, table and public notes. Future publishing must explicitly select customer-safe fields and exclude internal notes, financial records and operational data. Publishing an occurrence must leave reservation and preorder pickup eligibility under separate owner control. Preserve the customer's selected occurrence where appropriate when browsing. General inventory availability cannot establish pickup eligibility.
+
+### Review coverage
+
+The fixture browser suite checks keyboard activation, accessible date ranges, row targets, direct URLs, refresh, missing and past shows, history through Inventory, external link destinations and overflow at mobile, tablet and desktop widths. Production continues to show an unpublished schedule and missing-event pages until publishing is integrated. Browser checks use emulation and inspect outbound URLs without contacting external sites.
+
+## Phase 5.2 | Show detail pages
+
+### Occurrences and navigation
+
+Each [show row](../src/client/public/ShowsPage.tsx) is a single keyboard-accessible link to /shows/:slug. The stable ID identifies one scheduled occurrence. The slug is independent of the title, date and array order. The two Lakeside examples use /shows/lakeside-madison-01 and /shows/lakeside-madison-02. They share a title but have different dates, venues and hours. The accessible link name includes the date.
+
+[PublicSite](../src/client/public/PublicSite.tsx) keeps Shows highlighted on detail and missing-event paths. The existing public history handler supports Back and Forward. Opening a row saves its list scroll position and focuses Back to Shows. Returning restores the originating link and position when the list entry is available, including after refreshing the detail page. A copied link opens independently and returns to /shows. Unknown slugs and nested invalid paths display Show Not Found with a return link. The existing HTML fallback still responds with HTTP 200.
+
+### Event information and actions
+
+[ShowDetailPage](../src/client/public/ShowDetailPage.tsx) reads the same typed preview data as the upcoming list. Its single column uses local Manrope, the dark theme, restrained gold links and dates, and subtle dividers. Each detail presents local calendar dates, supplied hours, venue, address, admission, table or booth and notes. Missing fields and empty sections are omitted. Date ranges include both endpoints. Current preview locations use America/Chicago. Printed local hours remain unchanged for remote visitors. A past occurrence stays reachable by slug and is labeled Past show. It is excluded from Upcoming Shows. Relative preview dates move with the Chicago calendar and do not represent actual commitments.
+
+[Destination checks](../src/client/public/showDestinations.ts) build a standard Google Maps search only with a street, city and state. The address is encoded as one query. Website links require a reviewed absolute HTTPS origin without credentials. The reserved example.org origin is the only approved preview destination. Both external links open with noopener and noreferrer. Directions and websites are illustrative. No embedded maps or third-party requests run on page load. Browse Inventory uses the existing inventory route and explains that listings do not guarantee availability at the show.
+
+### Established business requirements for future publishing and pickup
+
+- Existing administrative Show Management will be the authoritative source of published customer-facing events. The owner must be able to schedule, edit, publish and unpublish individual upcoming shows without editing website code.
+- Each scheduled occurrence will eventually be a pickup destination for reservations and preorders. Publication alone does not enable reservation or preorder pickup. General inventory availability and pickup eligibility at a particular event are separate business decisions.
+- Future browsing should preserve a previously selected pickup occurrence where appropriate. This phase stores only list navigation context. No pickup selection or persistence, reservation, preorder, stock allocation or administrative integration was added.
+
+### Validation
+
+The isolated browser checks cover link names, keyboard activation, focus, active navigation, refresh, Back and Forward, scroll return, direct entry, recurring occurrences, date ranges, optional information, past and invalid paths, protected external links and browsing through to Inventory. Layout checks include 320, 375, 390, 768, 1024 and 1440px widths, minimum link heights and no horizontal overflow. Unit checks cover Chicago midnight, year rollover, inclusive endpoints, unapproved websites and map encoding.
+
+The built application served over loopback at 320, 375, 768, 1024 and 1440px showed the unpublished list and Show Not Found for known preview, past and unknown slugs, even with ?mode=test. Compiled JavaScript excluded the preview names, slugs, IDs, venues, streets, ZIP codes, hours, admission, table information and notes. No business or external requests were observed. The browser suite used synthetic records, emulated Chrome viewports and no business database. External destinations were inspected without visiting them. Physical devices and live publication remain unverified.
+
+## Phase 5.1 | Upcoming Shows | December 31, 2026
+
+The existing **Shows** navigation item serves /shows. [ShowsPage](../src/client/public/ShowsPage.tsx) uses one compact Upcoming Shows heading, a restrained gold edge on the next occurrence, then month and year headings over a vertical list. The [page styles](../src/client/public/ShowsPage.css) use local Manrope, existing surface tokens and thin separators. Dates occupy the left column. The name, city and state, weekday or weekday range and supplied local hours sit beside them. Missing fields take no space. Semantic lists, heading levels and machine-readable time elements support reading in order. Phase 5.2 adds one link per occurrence.
+
+### Calendar and preview rules
+
+- [showSchedule.ts](../src/client/public/showSchedule.ts) compares inclusive YYYY-MM-DD calendar keys against today in America/Chicago. A single-day event remains visible through its date. A multi-day event stays visible through its last local day, even after its start. Printed dates and weekday names use the calendar key without shifting it to the browser timezone. Hours are informational and do not create intraday cutoffs.
+- Sort by start, then name and stable occurrence ID. Promote the first eligible occurrence once. An earlier start still running is labeled In progress. Group the remaining rows by start month and year, including cross-month events only once. When no shows qualify, display "No upcoming shows have been published yet."
+- [showFixtures.ts](../src/client/public/showFixtures.ts) supplies seven deliberately unsorted sample occurrences with stable IDs, relative dates, one completed multi-day event, two upcoming date ranges and an example without location or hours. The first date is tomorrow relative to the Chicago day on page render. Preview dates move with the clock and never represent real commitments. The existing Vite DEV guard allows the fixtures only in private development and isolated TEST mode. Use npm run dev:test and visit /shows. Production always uses an empty schedule.
+- **Future pickup destinations:** An approved live show occurrence will eventually be selectable for reservation and preorder pickup. Its stable ID must identify one dated occurrence even if the show name repeats or the date changes. The preview IDs are local only. The page makes no eligibility decisions, selection, inventory allocation or changes to admin Show records. The reservation-first direction below continues to apply.
+
+### Validation
+
+Date tests cover Chicago winter and summer midnight, ongoing and past ranges, single days, year and month rollover, deterministic tie handling, missing optional information and empty schedules. Synthetic loopback Chrome checks cover direct loading, refresh, navigation, heading hierarchy, active navigation state, unique chronological rows, group membership, contained text and zero API requests at 320, 375, 390, 768, 1024, 1440 and 1920px. Inventory, product details and existing synthetic admin checks remain in the same regression run. The built application served on loopback at 320, 375, 768, 1024 and 1440px showed the empty state even with ?mode=test. Fixture names, occurrence IDs and hours were absent from the shipped JavaScript.
+
+Tests used emulated browser widths and synthetic records. No physical device, live calendar, production server or database was used. The date is evaluated when the page renders. A tab left open overnight may need a refresh.
+
 ## Phase 4.6 | Inventory MVP polish | December 31, 2026
 
 The browsing and detail pages remain information-only. The reservation-first direction below is unchanged. A future phase will support reserving existing stock, preordering incoming stock and selecting Show or local pickup. This pass adds no purchasing, reservation, pickup or Show functionality.
@@ -110,7 +167,7 @@ The approved customer MVP has two goals: browse current inventory and find upcom
 | --- | --- | --- |
 | Home | / | Empty |
 | Inventory | /inventory | Interactive preview in development and TEST. Unpublished message in production. |
-| Shows | /shows | Shows heading only |
+| Shows | /shows | Fixture schedule in development and TEST. Unpublished empty state in production. |
 
 The original icon and two-line wordmark now form a single Home link. Native links preserve modified clicks and direct addresses. The current primary link has a gold underline and aria-current="page". From 40rem up, the brand and navigation share a single row in the 72rem container. Below that breakpoint, a 44px Menu button expands the same navigation below the brand in document flow. Enter and Space toggle the button, Tab moves through links, and Escape closes the menu and restores button focus. Choosing a destination closes the menu and focuses the named main landmark.
 
