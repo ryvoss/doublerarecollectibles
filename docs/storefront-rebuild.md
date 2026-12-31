@@ -1,5 +1,39 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Public visual foundation | December 30, 2026
+
+The current homepage and legacy browser paths show only the centered business name. This dark theme supersedes the white Phase 0 treatment below. Keep the public view independent of admin CSS and queries. Scope public rules and tokens to .public-site in src/client/public/PublicSite.css. Keep the single React entry and existing admin and API boundaries.
+
+### Palette and contrast
+
+| Token | Value | Use |
+| --- | --- | --- |
+| --page | #101010 | Neutral page canvas |
+| --surface | #181818 | Surface |
+| --surface-raised | #212121 | Elevated surface |
+| --border | #303030 | Subtle one-pixel dividers |
+| --gold | #D4AF37 | Primary accent, business name and keyboard focus |
+| --red | #C53038 | Restrained secondary accent |
+| --text | #F2F2F2 | Primary text |
+| --text-secondary | #A3A3A3 | Supporting text |
+
+Gold against the page is 9.05:1. Across all three dark backgrounds, gold reaches at least 7.66:1 and supporting text at least 6.38:1. Red on those backgrounds ranges from 2.96:1 to 3.49:1. Avoid red for small text. Primary text on red reaches 4.87:1. Use page-colored text on gold. The border alone is too subtle to identify controls. Check every state for 4.5:1 normal text, 3:1 large text and 3:1 essential control and focus indicators. Provide cues beyond color. Use the two-pixel gold focus outline with a four-pixel offset against dark surroundings.
+
+### Type and geometry
+
+One unmodified Latin variable Manrope WOFF2 (24,836 bytes, @fontsource-variable/manrope 5.2.8) is bundled locally by Vite. The [SIL Open Font License 1.1](../public/Manrope-OFL.txt) ships alongside the build. Use font-display swap and system-ui, sans-serif fallback. No remote font requests, preloads or font packages. The CSS weight range is 400 through 600. Body text uses 1rem at 400, supporting text 0.875rem and headings 600 with a 1.25 line height. The current heading scales from 1.375rem to 2rem with slight negative tracking.
+
+Use a four-pixel spacing unit with steps 4, 8, 12, 16 and 24 at default text size. Start with fluid gutters, a 72rem content maximum, four-pixel corners and border-box sizing. The background fills the viewport and content may grow or wrap when enlarged.
+
+### Permanent constraints
+
+Keep a quiet, neutral retail presentation. Avoid gradients, tinted surfaces, glow, glass effects, decorative shadows, motion, background art, pills, oversized type, excess whitespace and dashboard patterns. Keep gold primary and red occasional. No speculative components, UI kits, decorative icons, slogans or calls to action. Review one approved change at a time on mobile and desktop. Retired routes and APIs stay closed until explicitly approved.
+
+### Verification
+
+The loopback Chrome fixture checked 320, 375, 820 and 1440 pixel widths, legacy paths, heading text, background, viewport coverage, overflow and network requests. Chrome reported the local custom face for the heading and a system font with the WOFF2 blocked. The fixture also checked admin Reports isolation and editorial preview colors. The build, TypeScript, scoped lint and 204 automated tests passed. The TEST-only database purchasing suite was skipped. Browser checks use synthetic responses and emulated viewport sizes.
+
+
 ## Controlled reset | December 30, 2026
 
 **Implemented locally on `development/storefront-reset`.** The verified recovery branch `backup/storefront-before-reset` points at `859d139bb187fe2536dbfc7439c2cc52abebd765` on main. This audit was an untracked file before work began and is retained below. The backup captures the tracked storefront and contains no database or object-storage snapshot. Inspect it with `git show backup/storefront-before-reset:src/client/public/PublicSite.tsx`. Review any selective restoration separately, especially anonymous routes. No push or deployment.

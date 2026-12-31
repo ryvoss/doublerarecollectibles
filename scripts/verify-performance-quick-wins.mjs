@@ -112,10 +112,14 @@ window.button = (label, scope = document) => [...scope.querySelectorAll('button'
 window.click = (label, scope) => { const element = button(label, scope); if (!element) throw Error('Missing button: '+label); element.click(); };
 window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
 window.ready = true;
-`, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
+`, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
 const server = createServer(async (req, res) => {
-  if (req.url === "/fixture.css") { res.setHeader("Content-Type", "text/css"); res.end(await readFile(path.join(output, "fixture.css"))); }
+  if (/^\/manrope-latin-[\w-]+\.woff2$/.test(req.url)) {
+    res.setHeader("Content-Type", "font/woff2");
+    res.end(await readFile(path.join(output, path.basename(req.url))));
+  }
+  else if (req.url === "/fixture.css") { res.setHeader("Content-Type", "text/css"); res.end(await readFile(path.join(output, "fixture.css"))); }
   else if (req.url === "/fixture.js") { res.setHeader("Content-Type", "text/javascript"); res.end(await readFile(path.join(output, "fixture.js"))); }
   else res.end('<style>body{margin:0}</style><link rel="stylesheet" href="/fixture.css"><div id="root"></div><div id="editor"></div><script type="module" src="/fixture.js"></script>');
 });
@@ -135,8 +139,10 @@ try {
   socket = new WebSocket(targets.find(target => target.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let id = 0; const pending = new Map();
+  const network = [];
   socket.onmessage = ({data}) => {
     const message = JSON.parse(data);
+    if (message.method === "Network.requestWillBeSent") network.push(message.params.request.url);
     if (!message.id) return;
     const request = pending.get(message.id); pending.delete(message.id);
     message.error ? request.reject(new Error(JSON.stringify(message.error))) : request.resolve(message.result);
@@ -154,26 +160,54 @@ try {
     throw new Error(`Timed out: ${expression}; ${await evaluate("document.body.innerText")} `);
   };
   const count = url => evaluate(`requests.filter(r => r.url === ${JSON.stringify(url)}).length`);
+  await call("DOM.enable");
+  await call("CSS.enable");
+  const headingFonts = async () => {
+    const {root: doc} = await call("DOM.getDocument");
+    const {nodeId} = await call("DOM.querySelector", {nodeId:doc.nodeId, selector:"#root h1"});
+    return (await call("CSS.getPlatformFontsForNode", {nodeId})).fonts;
+  };
+  await call("Network.enable");
+  await call("Network.setBlockedURLs", {urls:["*.woff2"]});
   await call("Page.navigate", {url:`http://127.0.0.1:${server.address().port}`});
+  await waitFor("window.ready");
+  await evaluate("mount('root')");
+  await waitFor("document.querySelector('.public-placeholder h1')");
+  await waitFor("[...document.fonts].some(face => face.family.includes('Manrope') && face.status === 'error')");
+  assert.equal(await evaluate("document.querySelector('h1').innerText"), "Double Rare Collectibles");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('h1')).fontFamily.includes('system-ui')"), true);
+  assert.ok((await headingFonts()).some(font => !font.isCustomFont && font.glyphCount > 0));
+  await call("Network.setBlockedURLs", {urls:[]});
+  await evaluate("window.ready = false");
+  await call("Page.reload", {ignoreCache:true});
   await waitFor("window.ready");
   for (const [width, height, route] of [[375, 812, "/"], [820, 1180, "/inventory?q=box"], [1440, 900, "/news/old"], [320, 640, "/unknown"]]) {
     await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
     await evaluate("history.replaceState({}, '', " + JSON.stringify(route) + "); requests=[]; mount('root')");
-    await waitFor("document.querySelector('#root > h1')");
+    await waitFor("document.querySelector('#root > main > h1')");
     await pause(80);
     assert.equal(await evaluate("document.querySelector('#root').innerText.trim()"), "Double Rare Collectibles");
-    assert.equal(await evaluate("document.querySelectorAll('#root *').length"), 1);
+    assert.equal(await evaluate("document.querySelectorAll('#root *').length"), 2);
     assert.equal(await evaluate("requests.length"), 0);
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1')).backgroundColor"), "rgb(255, 255, 255)");
-    assert.equal(await evaluate("Math.abs(document.querySelector('#root h1').getBoundingClientRect().height - innerHeight) < 1"), true);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root main')).backgroundColor"), "rgb(16, 16, 16)");
+    assert.equal(await evaluate("Math.abs(document.querySelector('#root main').getBoundingClientRect().height - innerHeight) < 1"), true);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await evaluate("document.fonts.ready.then(() => true)");
+    const fonts = await headingFonts();
+    assert.ok(fonts.some(font => font.isCustomFont && font.familyName.includes("Manrope")));
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1')).color"), "rgb(212, 175, 55)");
     await evaluate("mount('none')");
     await waitFor("!document.querySelector('#root h1')");
   }
+  assert.equal(network.filter(url => url.endsWith(".woff2")).length, 2); // One blocked, one loaded.
+  assert.deepEqual(network.filter(url => !url.startsWith('http://127.0.0.1:') || url.includes('/api/')), []);
+  assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gold')"), "");
   await call("Emulation.clearDeviceMetricsOverride");
   await evaluate("history.replaceState({}, '', '/'); mount('reports')");
   console.log('PASS placeholder and legacy routes without API requests');
   await waitFor("document.querySelector('.report-metrics')");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).fontFamily.includes('Manrope')"), false);
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.report-metrics')).getPropertyValue('--gold')"), "");
   assert.equal(await count("/api/inventory"), 1);
   await evaluate("holdPerformance = true; change('.report-filters select', 'month')");
   await waitFor("pending.length === 1");
