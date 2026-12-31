@@ -1,5 +1,3 @@
-import type { PublicInventoryItem } from "../../shared/publicInventory";
-import { isRecentPriceDrop, publicAvailabilityForUnits } from "../../shared/publicInventory";
 import {
   CTA_TARGETS,
   DEFAULT_HOMEPAGE_SECTIONS,
@@ -8,59 +6,6 @@ import {
   type HomepageSectionConfig,
   type PublicSiteSettings,
 } from "../../shared/publicSite";
-
-type PublicInventorySource = {
-  id: number;
-  name: string;
-  displayName: string | null;
-  shortDescription: string | null;
-  publicPrice: unknown;
-  compareAtPrice: unknown;
-  priceUpdatedAt: Date | null;
-  useExpectedPriceFallback?: boolean;
-  expectedSalePrice: unknown;
-  featured: boolean;
-  inventoryBatches: Array<{
-    quantityPurchased: number;
-    quantityReceived: number;
-    quantitySold: number;
-    quantityConverted: number;
-  }>;
-};
-
-export function toPublicInventoryItem(
-  product: PublicInventorySource,
-  imageUrl: string | null,
-  now = new Date(),
-): PublicInventoryItem {
-  const unitsAvailable = product.inventoryBatches.reduce(
-    (total, batch) => total + batch.quantityReceived - batch.quantitySold - batch.quantityConverted,
-    0,
-  );
-  const unitsInbound = product.inventoryBatches.reduce(
-    (total, batch) => total + batch.quantityPurchased - batch.quantityReceived,
-    0,
-  );
-  const displayPrice = product.publicPrice ?? (product.useExpectedPriceFallback === false ? null : product.expectedSalePrice);
-  const publicPrice = product.publicPrice === null ? null : Number(product.publicPrice);
-  const compareAtPrice = product.compareAtPrice === null ? null : Number(product.compareAtPrice);
-  return {
-    id: product.id,
-    name: product.displayName ?? product.name,
-    shortDescription: product.shortDescription,
-    imageUrl,
-    displayPrice: displayPrice === null ? null : Number(displayPrice),
-    compareAtPrice,
-    recentPriceDrop: isRecentPriceDrop({
-      publicPrice,
-      compareAtPrice,
-      priceUpdatedAt: product.priceUpdatedAt,
-    }, now),
-    featured: product.featured,
-    availability: publicAvailabilityForUnits(unitsAvailable, unitsInbound),
-    moreArrivingSoon: unitsAvailable > 0 && unitsInbound > 0,
-  };
-}
 
 export function normalizeHomepageSections(value: unknown): HomepageSectionConfig[] {
   if (!Array.isArray(value)) return DEFAULT_HOMEPAGE_SECTIONS.map((section) => ({ ...section }));

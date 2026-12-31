@@ -237,7 +237,7 @@ export class S3ProductImageStorage implements ProductImageStorage {
       Key: imageKey,
       Body: image.data,
       ContentType: image.mimeType,
-      CacheControl: "public, max-age=31536000, immutable",
+      CacheControl: "private, no-store",
     }));
     return imageKey;
   }

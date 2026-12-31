@@ -6,7 +6,7 @@ import { prisma } from "../prisma";
 import ordersRouter from "../routes/orders";
 import salesRouter from "../routes/sales";
 import { calculateBusinessPosition } from "./businessPosition";
-import { toPublicInventoryItem } from "./publicContracts";
+import { publicAvailabilityForUnits } from "../../shared/publicInventory";
 import { databaseName, runtimeDatabaseUrl, TEST_DATABASE_NAME } from "../environment";
 const enabled = process.env.APP_ENV === "TEST";
 const app = express(); app.use(express.json()); app.use("/orders", ordersRouter); app.use("/sales", salesRouter);
@@ -59,7 +59,8 @@ test("PostgreSQL purchasing acceptance, safeguards and concurrency", { skip: !en
       for (const line of fifth.lines.slice(1)) {
         const product = await prisma.product.findUniqueOrThrow({ where: { id: line.sellableProductId }, include: { inventoryBatches: true } });
         assert.equal(product.inventoryBatches[0].quantityPurchased, 0);
-        assert.equal(toPublicInventoryItem(product, null).availability, "SOLD_OUT");
+        assert.equal(product.inventoryBatches[0].quantityReceived, 0);
+        assert.equal(publicAvailabilityForUnits(0, product.inventoryBatches[0].quantityPurchased), "SOLD_OUT");
       }
       const sixth = await draft([1000, 800, 600, 500, 480], [20, 20, 12, 10, 10]);
       await request(app).post(`/orders/${sixth.id}/finalize`).send({ expectedUpdatedAt: "stale", creditApplications: [] }).expect(409);

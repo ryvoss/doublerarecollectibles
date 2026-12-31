@@ -1,20 +1,18 @@
 import { prisma } from "../prisma";
-import { toPublicNewsSummary, type PublicNewsArticle, type PublicNewsSummary, type ContentKind, type ContentUpdate, type StorefrontAnnouncement, type StorefrontCategory, type StorefrontContent, type StorefrontNewsPost } from "../../shared/storefrontContent";
+import { type ContentKind, type ContentUpdate, type StorefrontAnnouncement, type StorefrontCategory, type StorefrontContent, type StorefrontNewsPost } from "../../shared/storefrontContent";
 
 export class StorefrontInputError extends Error {}
 export type StorefrontRepository = {
-  read: (includeArticleBodies?: boolean) => Promise<StorefrontContent>;
-  listNewsPage: (page: number) => Promise<{ posts: PublicNewsSummary[]; hasMore: boolean }>;
-  findNewsArticle: (slug: string) => Promise<PublicNewsArticle | null>;
+  read: () => Promise<StorefrontContent>;
   save: (kind: ContentKind, id: number | null, value: ContentUpdate) => Promise<void>;
   remove: (kind: ContentKind, id: number) => Promise<void>;
 };
 
 export function createStorefrontRepository(client: typeof prisma = prisma): StorefrontRepository { return {
-  async read(includeArticleBodies = true) {
+  async read() {
     const [categories, news, announcements] = await Promise.all([
       client.storefrontCategory.findMany({ orderBy: [{ sortOrder: "asc" }, { slug: "asc" }], include: { products: { select: { productId: true } } } }),
-      client.storefrontNewsPost.findMany({ orderBy: [{ publishAt: "desc" }, { id: "asc" }], select: { id: true, title: true, slug: true, summary: true, body: includeArticleBodies, imageUrl: true, published: true, publishAt: true } }),
+      client.storefrontNewsPost.findMany({ orderBy: [{ publishAt: "desc" }, { id: "asc" }], select: { id: true, title: true, slug: true, summary: true, body: true, imageUrl: true, published: true, publishAt: true } }),
       client.storefrontAnnouncement.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
     ]);
     return {
@@ -22,21 +20,6 @@ export function createStorefrontRepository(client: typeof prisma = prisma): Stor
       news: news.map((post) => ({ ...post, body: post.body ?? "", publishAt: post.publishAt.toISOString() })),
       announcements: announcements.map((item) => ({ ...item, type: item.type as StorefrontAnnouncement["type"], destination: item.destination as StorefrontAnnouncement["destination"], startsAt: item.startsAt?.toISOString() ?? null, endsAt: item.endsAt?.toISOString() ?? null })),
     };
-  },
-  async listNewsPage(page) {
-    const rows = await client.storefrontNewsPost.findMany({
-      where: { published: true, publishAt: { lte: new Date() } },
-      orderBy: [{ publishAt: "desc" }, { slug: "asc" }], skip: (page - 1) * 12, take: 13,
-      select: { title: true, slug: true, summary: true, imageUrl: true, publishAt: true },
-    });
-    return { posts: rows.slice(0, 12).map((post) => toPublicNewsSummary({ ...post, publishAt: post.publishAt.toISOString() })), hasMore: rows.length > 12 };
-  },
-  async findNewsArticle(slug) {
-    const post = await client.storefrontNewsPost.findFirst({
-      where: { slug, published: true, publishAt: { lte: new Date() } },
-      select: { title: true, slug: true, summary: true, body: true, imageUrl: true, publishAt: true },
-    });
-    return post ? { ...toPublicNewsSummary({ ...post, publishAt: post.publishAt.toISOString() }), body: post.body } : null;
   },
   async save(kind, id, value) {
     await client.$transaction(async (tx) => {

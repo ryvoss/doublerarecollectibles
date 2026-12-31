@@ -27,6 +27,7 @@ function inMemoryS3() {
     if (typeof key !== "string") throw new Error("Expected an S3 object key");
 
     if (command instanceof PutObjectCommand) {
+      assert.equal(command.input.CacheControl, "private, no-store");
       assert.ok(command.input.Body instanceof Uint8Array);
       objects.set(key, Buffer.from(command.input.Body));
       return {};

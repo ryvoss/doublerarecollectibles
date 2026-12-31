@@ -10,9 +10,6 @@ This repository is prepared for one Railway Node service and one Railway Postgre
 - `NODE_ENV=production`: enables static frontend serving and production error behavior.
 - `SESSION_SECRET`: a cryptographically random secret containing at least 32 characters. Generate this outside the repository and store it as a Railway secret variable. Changing it invalidates all active admin sessions.
 - `APP_ORIGIN`: the exact HTTPS origin used to open the deployed application, such as `https://app.example.com`. Set this explicitly when using a custom domain. When it is omitted, the app uses Railway's injected `RAILWAY_PUBLIC_DOMAIN`; startup fails if neither value is available.
-- `RESEND_API_KEY`: server-side Resend API key used only by the public contact endpoint.
-- `CONTACT_FORM_FROM_EMAIL`: email address on the verified Resend sending domain. The application supplies the `Double Rare Collectibles` display name.
-- `CONTACT_FORM_TO_EMAIL`: private business inbox that receives public contact submissions.
 - `PORT`: supplied automatically by Railway. Do not set a fixed Railway port.
 
 Optional database configuration:
@@ -61,9 +58,6 @@ APP_ENV=REAL
 NODE_ENV=production
 SESSION_SECRET=<at-least-32-random-characters>
 APP_ORIGIN=https://your-production-domain.example
-RESEND_API_KEY=<Railway-secret>
-CONTACT_FORM_FROM_EMAIL=website@notify.your-domain.example
-CONTACT_FORM_TO_EMAIL=<business-inbox>
 ```
 
 Do not copy the resolved password or private hostname into the repository. Railway resolves the references inside its network. The runtime and Prisma migration configuration both accept the standard PostgreSQL URL, and the existing database identity checks remain active for application startup and Prisma commands.
@@ -85,13 +79,13 @@ Do not seed production automatically. Import or migrate existing REAL data only 
 
 Product images and site assets use the same `ProductImageStorage` interface with local-filesystem and private S3-compatible implementations. Use `local` for development and `s3` for Railway production. Railway application files are ephemeral, so production uploads must not use the local driver.
 
-Buckets remain private. Product and site asset URLs continue to point at `/api/public/product-images/...` and `/api/public/site-assets/...`. Those routes verify that the key is assigned in PostgreSQL, read the object with server-side credentials, and stream the image to the customer. Bucket endpoints and credentials are never returned to the browser.
+Buckets remain private. Product and site asset URLs continue to point at `/api/public/product-images/...` and `/api/public/site-assets/...`. Those routes verify that the key is assigned in PostgreSQL, read the object with server-side credentials, and serve the image only to an authenticated ADMIN with private, no-store caching. Bucket endpoints and credentials are never returned to the browser.
 
 Existing local images are not migrated automatically. To migrate later, upload each file under `uploads/` to the bucket using the same relative object key stored in PostgreSQL, such as `products/42/<uuid>.webp` or `site-assets/primary-logo/<uuid>.png`. Verify the bucket copy before enabling `IMAGE_STORAGE_DRIVER=s3`. Keep the local files as a backup until every referenced image has been checked; no database key change is needed when the object keys are preserved.
 
 ## Admin authentication
 
-The customer site, `/api/health`, and `/api/public/*` remain public. `/admin`, `/admin/*`, and all other `/api/*` business routes require an active ADMIN session. Production sessions are stored in PostgreSQL and use the Secure, HttpOnly, SameSite=Strict, host-only `__Host-drc_session` cookie. Railway TLS terminates one proxy hop before Express; production therefore trusts exactly one proxy hop so secure cookies work without trusting arbitrary forwarding chains.
+The placeholder and `/api/health` remain public. Login and session checks retain their existing rules. `/admin`, `/admin/*`, and all other `/api/*` business routes require an active ADMIN session. Production sessions are stored in PostgreSQL and use the Secure, HttpOnly, SameSite=Strict, host-only `__Host-drc_session` cookie. Railway TLS terminates one proxy hop before Express; production therefore trusts exactly one proxy hop so secure cookies work without trusting arbitrary forwarding chains.
 
 Before the first login, create the only initial owner account through the existing Railway pre-deploy hook. Temporarily add these secret variables to the normal application service:
 
@@ -105,12 +99,12 @@ Redeploy once. After `prisma migrate deploy`, Railway runs `npm run auth:bootstr
 
 After that deployment succeeds, remove all three `ADMIN_BOOTSTRAP_*` variables and redeploy. With those variables absent, the hook is inert. Do not commit or retain the bootstrap password. For a local database, the same guarded operation can be invoked explicitly with `npm run auth:bootstrap-admin` after supplying the three variables in the process environment.
 
-Public customer endpoints remain under `/api/public/*`. Unknown unauthenticated internal `/api/*` requests return 401; authenticated requests to unknown endpoints return JSON 404 responses and are never rewritten to the React application.
+Retired site, inventory, editorial, news and contact endpoints under `/api/public` return an empty no-store 404 before session lookup. Contact email delivery is disabled. Media paths under this prefix require ADMIN. Unknown unauthenticated internal `/api/*` requests return 401; authenticated requests to unknown endpoints return JSON 404 responses and are never rewritten to the React application.
 
 ## Web security
 
 Authenticated writes use a session-bound synchronizer CSRF token supplied through `X-CSRF-Token`. The browser fetches it from `GET /api/auth/csrf` after login and keeps it only in memory. Login is the only state-changing auth route that does not require a CSRF token; it still requires an exact allowed `Origin`. All other `POST`, `PUT`, `PATCH`, and `DELETE` requests behind the admin API guard require both the expected origin and a valid token.
 
-Helmet applies an enforced same-origin Content Security Policy, clickjacking protection, MIME sniffing protection, a strict referrer policy, and production HSTS. Admin pages, auth responses, and protected APIs use `Cache-Control: no-store`. JSON request bodies are limited to 256 KB; the existing validated image-upload path retains its separate 8 MB limit. Public images retain immutable public caching.
+Helmet applies an enforced same-origin Content Security Policy, clickjacking protection, MIME sniffing protection, a strict referrer policy, and production HSTS. Admin pages, auth responses, and protected APIs use `Cache-Control: no-store`. JSON request bodies are limited to 256 KB; the existing validated image-upload path retains its separate 8 MB limit. Previously cached immutable images may remain available to old clients until expiry.
 
 Before deploying this change, verify `APP_ORIGIN` matches the browser origin exactly when a custom domain is used. After deployment, verify public pages while signed out, log in at `/admin/login`, perform one reversible admin edit, log out, and confirm the browser returns to the login screen. In browser developer tools, confirm protected API responses include `Cache-Control: no-store`, public/admin HTML includes `Content-Security-Policy`, and no CSP violations appear during normal navigation.

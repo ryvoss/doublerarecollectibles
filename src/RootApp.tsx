@@ -28,7 +28,6 @@ function RootApp() {
     normalizePath(window.location.pathname) + window.location.search,
   );
   const pathname = locationPath.split("?")[0]!;
-  const search = locationPath.includes("?") ? locationPath.slice(locationPath.indexOf("?")) : "";
   const [adminAuth, setAdminAuth] = useState<"checking" | "authenticated" | "unauthenticated">("checking");
   const [adminAuthInvalidated, setAdminAuthInvalidated] = useState(false);
   const [sessionRevision, setSessionRevision] = useState(0);
@@ -66,9 +65,7 @@ function RootApp() {
   }, []);
 
   useEffect(() => {
-    if (adminPath) {
-      document.title = "Admin | Double Rare Collectibles";
-    }
+    document.title = adminPath ? "Admin | Double Rare Collectibles" : "Double Rare Collectibles";
   }, [adminPath]);
 
   useEffect(() => {
@@ -154,20 +151,6 @@ function RootApp() {
     };
   }, [adminAuth, adminPath]);
 
-  function navigate(nextPath: string) {
-    const target = new URL(nextPath, window.location.origin);
-    if (target.origin !== window.location.origin) return;
-    const normalizedPath = normalizePath(target.pathname) + target.search;
-
-    if (normalizedPath === locationPath) {
-      window.scrollTo({ top: 0, behavior: "auto" });
-      return;
-    }
-
-    window.history.pushState({}, "", normalizedPath);
-    setPathname(normalizedPath);
-  }
-
   // Admin page selection remains managed by the established admin shell.
   // Keeping this boundary here prevents public pages from mounting admin data requests.
   if (adminPath) {
@@ -197,7 +180,7 @@ function RootApp() {
     );
   }
 
-  return <PublicSite pathname={pathname} search={search} onNavigate={navigate} />;
+  return <PublicSite />;
 }
 
 export default RootApp;

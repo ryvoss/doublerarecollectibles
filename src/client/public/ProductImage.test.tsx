@@ -11,7 +11,7 @@ test("shared product image renders contained image variants with meaningful alt 
   const markup = renderToStaticMarkup(React.createElement(ProductImage, {
     alt: "Gem 6 Booster Box",
     loading: "lazy",
-    src: "/api/public/images/products/6/example.png",
+    src: "/api/public/product-images/6/example.png",
     variant: "card",
   }));
 
@@ -55,10 +55,8 @@ test("shared image CSS contains product assets and gives frames stable ratios", 
   assert.doesNotMatch(css, /object-fit:\s*cover/);
 });
 
-test("major public and admin product-image surfaces use the shared component", () => {
+test("major admin product-image surfaces use the shared component", () => {
   const surfaces = [
-    "./PublicInventoryCard.tsx",
-    "./ProductDetailModal.tsx",
     "../components/ProductImageManager.tsx",
     "../components/PublicListingManager.tsx",
     "../components/BulkProductImageUpload.tsx",

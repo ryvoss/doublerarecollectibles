@@ -18,12 +18,12 @@ import showsRouter from "./routes/shows";
 import fundsRouter from "./routes/funds";
 import reportsRouter from "./routes/reports";
 import whatIfScenariosRouter from "./routes/whatIfScenarios";
-import publicRouter from "./routes/public";
+import { createAdminMediaRouter } from "./routes/adminMedia";
+import { productImageStorage } from "./services/productImageStorage";
 import siteRouter from "./routes/site";
 import packPoolsRouter from "./routes/packPools";
 import { createAuthRouter } from "./routes/auth";
-import { createPublicContactRouter } from "./routes/contact";
-import { mountApiRoutes } from "./routes/mountApiRoutes";
+import { blockRetiredStorefront, mountApiRoutes } from "./routes/mountApiRoutes";
 import {
   assertDatabaseEnvironment,
   databaseName,
@@ -32,12 +32,10 @@ import {
 } from "./environment";
 import { prisma } from "./prisma";
 import { captureBusinessPositionSnapshot } from "./services/businessPosition";
-import { createResendContactEmailService } from "./services/contactEmail";
 import { requireValidCsrf } from "./security/csrf";
 import {
   allowedApplicationOrigins,
   authenticatedApiLimiter,
-  contactSubmissionLimiter,
   createSameOriginWriteProtection,
   noStore,
   permissionsPolicy,
@@ -75,6 +73,7 @@ if (production) {
 }
 app.use(securityHeaders(production));
 app.use(permissionsPolicy);
+blockRetiredStorefront(app, noStore);
 app.use(express.json({ limit: "256kb", strict: true }));
 app.use(createAdminSessionMiddleware(production));
 app.use(passport.initialize());
@@ -110,18 +109,25 @@ const authRouter = createAuthRouter({
     });
   },
 });
-const contactRouter = createPublicContactRouter(createResendContactEmailService());
 
 mountApiRoutes(app, {
   auth: authRouter,
-  contact: contactRouter,
   accounting: createAccountingRouter(prisma),
   funds: fundsRouter,
   inventory: inventoryRouter,
   orders: ordersRouter,
   packPools: packPoolsRouter,
   products: productsRouter,
-  public: publicRouter,
+  media: createAdminMediaRouter({
+    hasSiteAsset: async (type, imageKey) => Boolean(await prisma.siteAsset.findFirst({
+      where: { type, imageKey }, select: { id: true },
+    })),
+    hasProductImage: async (id, imageKey) => Boolean(await prisma.product.findFirst({
+      where: { id, imageKey }, select: { id: true },
+    })),
+    readSiteAsset: key => productImageStorage.readSiteAsset(key),
+    readProductImage: key => productImageStorage.readProductImage(key),
+  }),
   reports: reportsRouter,
   sales: salesRouter,
   shows: showsRouter,
@@ -129,7 +135,6 @@ mountApiRoutes(app, {
   whatIfScenarios: whatIfScenariosRouter,
 }, requireAdmin, {
   authenticatedApiLimiter,
-  contactSubmissionLimiter,
   csrfProtection: requireValidCsrf,
   noStore,
   originProtection,

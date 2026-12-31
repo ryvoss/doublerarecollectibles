@@ -1,7 +1,9 @@
+import { fixtureAdmin } from "./fixture-admin.mjs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 
-const origin = "http://localhost:3002";
+const origin = "http://localhost:3003";
+const adminFetch = await fixtureAdmin(origin);
 const firstPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const secondPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAC0lEQVR42mP8/x8AAusB9Wl2nAAAAABJRU5ErkJggg==", "base64");
 const assets = [
@@ -15,17 +17,15 @@ function assert(condition, message) {
 }
 
 async function json(url, options) {
-  const response = await fetch(`${origin}${url}`, options);
+  const response = await adminFetch(`${origin}${url}`, options);
   const body = await response.json().catch(() => null);
   return { response, body };
 }
 
+assert((await fetch(origin + "/api/public/site")).status === 404, "Site publication is still enabled");
 const initial = await json("/api/site");
 assert(initial.response.ok && initial.body?.settings && initial.body?.assets, "Admin site configuration did not load");
 const originalSettings = initial.body.settings;
-const publicInitial = await json("/api/public/site");
-assert(publicInitial.response.ok, "Public site configuration did not load");
-assert(JSON.stringify(publicInitial.body) === JSON.stringify(initial.body), "Public configuration differs from the safe admin configuration");
 assert(assets.every(([, field]) => initial.body.assets[field] === null), "A site asset already exists; refusing destructive smoke test");
 
 let settingsNeedRestore = false;
@@ -46,8 +46,8 @@ try {
   });
   assert(saved.response.ok && saved.body.settings.heroTitle === changedSettings.heroTitle, "Admin settings update failed");
   settingsNeedRestore = true;
-  const publicChanged = await json("/api/public/site");
-  assert(publicChanged.body.settings.heroTitle === changedSettings.heroTitle, "Public endpoint did not reflect saved settings");
+  const reread = await json("/api/site");
+  assert(reread.body.settings.heroTitle === changedSettings.heroTitle, "Saved admin settings did not persist");
 
   for (const [assetType, responseField] of assets) {
     const upload = await json(`/api/site/assets/${assetType}`, {
@@ -59,8 +59,9 @@ try {
     assetsNeedingCleanup.add(assetType);
     const firstUrl = upload.body.assets[responseField];
     assert(firstUrl.startsWith("/api/public/site-assets/"), `${assetType} exposed an unsafe URL`);
-    const served = await fetch(`${origin}${firstUrl}`);
-    assert(served.ok && served.headers.get("cache-control")?.includes("immutable"), `${assetType} was not served with immutable caching`);
+    assert((await fetch(origin + firstUrl)).status === 401, "Anonymous site image access");
+    const served = await adminFetch(`${origin}${firstUrl}`);
+    assert(served.ok && served.headers.get("cache-control")?.includes("no-store"), `${assetType} was not served with no-store caching`);
 
     const replace = await json(`/api/site/assets/${assetType}`, {
       method: "PUT",
@@ -69,12 +70,12 @@ try {
     });
     const secondUrl = replace.body.assets[responseField];
     assert(replace.response.ok && secondUrl && secondUrl !== firstUrl, `${assetType} replacement failed`);
-    assert((await fetch(`${origin}${firstUrl}`)).status === 404, `${assetType} old URL remains available after replacement`);
+    assert((await adminFetch(`${origin}${firstUrl}`)).status === 404, `${assetType} old URL remains available after replacement`);
 
     const remove = await json(`/api/site/assets/${assetType}`, { method: "DELETE" });
     assert(remove.response.ok && remove.body.assets[responseField] === null, `${assetType} removal failed`);
     assetsNeedingCleanup.delete(assetType);
-    assert((await fetch(`${origin}${secondUrl}`)).status === 404, `${assetType} URL remains available after removal`);
+    assert((await adminFetch(`${origin}${secondUrl}`)).status === 404, `${assetType} URL remains available after removal`);
   }
 
   const restored = await json("/api/site/settings", {
@@ -85,10 +86,9 @@ try {
   assert(restored.response.ok, "Original settings could not be restored");
   settingsNeedRestore = false;
 
-  const publicFinal = await json("/api/public/site");
-  assert(JSON.stringify(publicFinal.body.settings) === JSON.stringify(originalSettings), "Public settings were not restored");
-  assert(assets.every(([, field]) => publicFinal.body.assets[field] === null), "Public asset fallback was not restored");
-
+  const final = await json("/api/site");
+  assert(JSON.stringify(final.body.settings) === JSON.stringify(originalSettings), "Stored settings differ");
+  assert(assets.every(([, field]) => final.body.assets[field] === null), "Asset removal failed");
   const siteAssetRoot = path.resolve("uploads", "site-assets");
   const files = [];
   for (const [, , slug] of assets) {
@@ -99,20 +99,20 @@ try {
   console.log(JSON.stringify({
     seededSettingsLoaded: true,
     unknownSettingsRejected: true,
-    settingsReachedPublicEndpoint: true,
+    publicSettingsDisabled: true,
     assetTypesTested: assets.map(([type]) => type),
     uploadReplaceRemovePassed: true,
-    safePublicUrls: true,
-    immutableCaching: true,
+    protectedAssetUrls: true,
+    noStoreCaching: true,
     fallbacksRestored: true,
     localFilesRemaining: files.length,
   }, null, 2));
 } finally {
   for (const assetType of assetsNeedingCleanup) {
-    await fetch(`${origin}/api/site/assets/${assetType}`, { method: "DELETE" });
+    await adminFetch(`${origin}/api/site/assets/${assetType}`, { method: "DELETE" });
   }
   if (settingsNeedRestore) {
-    await fetch(`${origin}/api/site/settings`, {
+    await adminFetch(`${origin}/api/site/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings: originalSettings }),

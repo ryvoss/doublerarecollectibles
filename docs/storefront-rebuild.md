@@ -1,0 +1,126 @@
+# Double Rare Collectibles — Storefront rebuild
+
+## Controlled reset | December 30, 2026
+
+**Implemented locally on `development/storefront-reset`.** The verified recovery branch `backup/storefront-before-reset` points at `859d139bb187fe2536dbfc7439c2cc52abebd765` on main. This audit was an untracked file before work began and is retained below. The backup captures the tracked storefront and contains no database or object-storage snapshot. Inspect it with `git show backup/storefront-before-reset:src/client/public/PublicSite.tsx`. Review any selective restoration separately, especially anonymous routes. No push or deployment.
+
+### Delivered behavior
+
+- The existing entry and RootApp still gate /admin and descendants. Every other browser-history page, including old inventory queries, news details and unknown paths, renders the same white, centered **Double Rare Collectibles** heading. Existing static files and API routes take precedence. The SPA fallback still returns 200 for missing customer pages. This temporary soft 404 keeps deep links usable during the rebuild.
+- PublicSite.tsx and PublicSite.css are the entire public view. Removed customer layout, catalog context, browsing state, cards, details, contact options, customer news, marketing metadata, unused starter assets, customer-only tests and the old storefront review harness. The page performs no data loading.
+- The admin editor now owns EditorialPreview.tsx and its styles. Announcement and article previews are inert. Storefront Manager retains the / link, disables Preview Inventory, and keeps editing, listing prices, bulk upload, Show settings, publishing flags, brand assets and content records. Existing destination strings, image URL helpers, price and availability rules and site configuration contracts remain in use by admin. ProductImage and ReportApi tests remain under the existing public test glob.
+
+### Access policy in effect
+
+| Route | Result |
+| --- | --- |
+| /api/public/site, /inventory, /editorial, /news, /news/:slug and /contact under the same prefix | Empty no-store 404 for all sessions before JSON parsing, session lookup or application reads. Contact handler, mail delivery and public data routers removed. |
+| /api/public/product-images/... and /api/public/site-assets/... | Existing paths, image throttles and private storage. ADMIN required for GET and HEAD. Anonymous 401, non-admin 403, stale keys 404 after authentication. Successful media and new object metadata use private, no-store. |
+| /api/health, /api/auth, /admin and protected business APIs | Existing authentication, session, Origin, CSRF, page redirects and private response controls continue. See [deployment security](../DEPLOYMENT.md). |
+
+### Validation and limitations
+
+- npm test passed 166 unit/service checks and 38 auth/route checks. The isolated PostgreSQL purchasing suite was skipped. Synthetic session tests exercise anonymous, signed-in and logged-out requests, a non-admin guard fixture, invalid media assignments, GET/HEAD, contact POST, no-store, login, logout and CSRF. Fake storage supplies bytes without live credentials.
+- The headless browser script verify-performance-quick-wins.mjs used a loopback server and mocked API. Verified the single heading, white background, viewport height, no horizontal overflow and no fetches at 320, 375, 820 and 1440 pixels across home, inventory, news and unknown URLs. Verified Manager preview links, listing and bulk-upload launch controls, both editorial previews, category save, session replacement, admin navigation and existing operational and report checks.
+- TypeScript, production build, changed-file ESLint and git diff --check passed. No database setup, schema edits, migrations, production writes, email, deployment or infrastructure changes.
+- Test fixtures do not establish production proxy behavior, real uploads, physical tablet behavior or end-to-end database-backed workflows. The two upload verification scripts require a disposable local TEST API on port 3003 and TEST_ADMIN_COOKIE for an active TEST session. These scripts change fixture records and were left unexecuted. Never log or commit the cookie. Previously cached immutable images can survive until expiry. Existing stored content remains available to admins during the pause.
+
+The following Phase 0 notes are historical. The implemented access policy and preview decisions above supersede their proposed alternatives. The standing rules remain in force. Business Intelligence Export and Show-Based Inventory Optimization remain paused.
+
+
+Phase 0 · December 30, 2026 · Read-only repository audit · Baseline `859d139`
+
+## Decision and scope
+
+**Retire the customer interface and close its public API surface together.** The admin Storefront editor imports customer components, and its image previews use anonymous image endpoints. Deleting the public directory or blocking its entire API prefix in isolation would break admin workflows.
+
+The first implementation, after approval, should render a single heading reading **Double Rare Collectibles** at `/`, using a small independent public component and scoped stylesheet. No navigation, catalog, search, filters, listings, editorial, inquiries, tracking, settings lookup or admin session probe on that page. Keep the single service, HTML entry, admin access and all business records. Business Intelligence and Show-Based Inventory Optimization remain paused.
+
+### Standing development rules
+
+- Approve, build, review and refine one feature before starting another. Treat restored legacy behavior as a new scope decision.
+- Check mobile and desktop from the first version. Keep the public root independent of admin styles, state and data loading.
+- Use direct implementations. Introduce a dependency, design system, abstraction or additional endpoint only for a demonstrated approved need.
+- Keep admin workflows, server authorization, private storage and business definitions intact. Publishing settings can remain editable while publication is off.
+
+## Pre-reset architecture
+
+`index.html` → `src/main.tsx` → `src/RootApp.tsx` mounts one React tree. RootApp normalizes trailing slashes, tracks history and query strings, and eagerly imports PublicSite and AdminLoginPage. Only exact `/admin` and its slash descendants enter the client session gate. Authenticated users load `src/App.tsx` lazily. Session loss, tab revalidation, cache identity and login redirects live in this same root. A component boundary is sufficient for the reset. A second Vite build or service adds no benefit here.
+
+| Current browser path | Implementation under src/client/public/ |
+| --- | --- |
+| / | PublicSite shell, responsive navigation, announcement, configurable sections, featured inventory, activity, categories, upcoming Shows, calls to action and footer |
+| /inventory | PublicInventoryPage, query-driven search, filters, sorting, cards, price/status display, detail modal and inquiry options |
+| /shows, /buy-sell-trade, /contact | PublicSite sections, Show cards and ContactOptions dialog/form |
+| /news, /news/:slug | Lazy NewsPage, pagination and article detail |
+| Other non-admin paths | PublicSite's client-side missing-page view |
+
+PublicLink and RootApp handle same-origin history. PublicCatalogProvider owns shared inventory fetching and freshness. PublicSite loads settings and editorial data and changes title/favicon. NewsPage loads news separately. The server's production GET/HEAD history fallback can return HTTP 200 even when React renders a missing page.
+
+## Disposition for the approved reset
+
+Paths below are repository-relative. **Remove** describes future customer behavior. **Preserve** protects operational dependencies. **Review** requires separating consumers before removal. No code or data removal is part of this audit.
+
+| Decision | Files | Treatment |
+| --- | --- | --- |
+| Remove | `src/client/public/{PublicSite,PublicCatalog,PublicInventoryPage,PublicInventoryCard,PublicProductStatus,PriceDisplay,ProductDetailModal,InventoryEmptyState,FeaturedInventorySection,ComingSoonSection,NewsPage,ContactOptions}.tsx` | Retire routes, provider, state, effects, search, pricing UI, inquiry portal, news and customer layout. Replace the root with the heading only. |
+| Remove | Same directory's PublicSite.css, PublicInventoryPage.css, ProductDetailModal.css and ContactOptions.css | Retire customer layout, responsive rules and dialogs after checking preview rendering. |
+| Remove | Customer-only assertions in Storefront, ContactOptions and ProductDetailModal tests, customer portions of StorefrontSections tests and `scripts/review-storefront.mjs` | Replace with reset acceptance coverage. Keep applicable shared checks. |
+| Preserve | `src/App.tsx`, admin styles, AdminLoginPage, adminFetch, queries, PublicSiteManagerPage and its CSS, StorefrontContentManager, PublicListingManager, ProductModal, ProductImage, ProductImageManager, BulkProductImageUpload | Retain navigation, configuration, editorial CRUD, Show visibility, categories, product listings, price controls, uploads and previews. |
+| Preserve | `src/server/routes/{products,inventory,site}.ts`, services/siteConfiguration.ts, productImageStorage.ts, productImageReplacement.ts, shared/bulkProductImages.ts, Prisma schema and migrations | Keep protected reads/writes, price validation, image replacement, private objects, keys, visibility flags, historical content and product hierarchy. No clearing, repricing, migration or data rewrite. |
+| Preserve | `src/server/server.ts`, auth/, security/, services/frontendStatic.ts, Vite config, Railway configuration, environment, session and database infrastructure | Retain startup, security, storage, admin protection and static delivery. Narrow route wiring changes only as required below. |
+| Review | `src/RootApp.tsx`, `src/main.tsx`, `src/index.css`, `index.html`, `public/favicon.svg`, `public/icons.svg`, `src/assets/` | Retain boot, viewport, admin loading/login styles and shared ProductImage.css. Scope global rules so admin defaults survive. Review old marketing description, theme and icon references. Static files ship independently of React imports. No blanket asset cleanup. |
+| Review | StorefrontSections.tsx, PublicLink.tsx, PublicTheme.css, StorefrontRetail.css | StorefrontContentManager imports AnnouncementCard, NewsArticle and both stylesheets directly. StorefrontSections imports PublicLink. Retain the needed preview markup, dependencies and scoped styles on the admin side before retiring customer-only exports. Check global variables and cascade order after removing eager imports. |
+| Review | `src/shared/{publicInventory,publicSite,storefrontContent,publicContact}.ts`, services/publicContracts.ts, services/storefrontContent.ts, routes/storefrontContent.ts | Keep admin types, validators, destination mappings, repository operations and protected content router. Separate public projections and publication filters from editing. Inventory also imports public money validation. |
+| Review | routes/public.ts, routes/contact.ts, routes/mountApiRoutes.ts, services/contactEmail.ts and server.ts composition | Disable anonymous handlers at the server. Contact is mounted separately. Keep security controls and configuration. Retaining dormant modules is safer than removing shared wiring prematurely. |
+
+The manager's **Preview Storefront** and **Preview Inventory** links currently open / and /inventory. The old live customer experience cannot survive the reset. Agree on the preview destinations before implementation. Keep inline previews and all editing controls working. Do not introduce a hidden replica or a new preview application.
+
+## Public exposure and proposed access policy
+
+Source of truth: `src/server/routes/mountApiRoutes.ts`, `public.ts`, `storefrontContent.ts` and `contact.ts`. All paths in this table are relative to **/api/public**. Removing browser links alone leaves these reachable directly.
+
+| Method and path | Current consumer and exposure | Proposed reset |
+| --- | --- | --- |
+| GET /site | PublicSite loads branding, settings, contact information, assets and public Show information | Disable. Keep protected /api/site. |
+| GET /inventory | PublicCatalog loads visible, active, sellable products, availability, images and prices including configured fallback | Disable. Keep protected inventory and listing APIs. |
+| GET /editorial | PublicSite loads announcements, categories and activity | Disable only the public editorial router. |
+| GET /news and /news/:slug | NewsPage lists published summaries and retrieves articles | Disable both, including pagination and direct slugs. |
+| POST /contact | ContactOptions can trigger Resend delivery independently of the UI | Disable the separate contact mount before email handling. Verify no delivery even with valid input and Origin. |
+| GET /product-images/:productId/:fileName | Cards, details and admin product/listing previews | Require existing ADMIN session for reads. Current lookup checks ID and assigned key without checking public visibility, active or sellable flags. |
+| GET /site-assets/:assetSlug/:fileName | Logo, favicon, hero and admin asset previews | Require ADMIN session. Preserve type/key checks for primary-logo, favicon and hero-image. |
+
+**Recommended boundary.** Keep the two existing image URL shapes so same-origin admin image tags can send session cookies. Apply no-store and the existing API guard before storage access, retain rate limits, remove the handlers' public immutable response override and keep wrong-key 404s. Do not expose the storage bucket or create a blanket authenticated pass-through to legacy feeds. Return a minimal no-store 404 for retired storefront endpoints, including signed-in requests, before database reads or mail dispatch. Cover HEAD and trailing slashes. Preserve unrelated unknown API behavior. Previously cached year-long public images and downloaded copies may remain accessible until eviction. An origin restriction cannot recall them.
+
+Keep /api/health and /api/auth/{login,session,csrf,logout} working with their current method and access rules. All business APIs, including /api/products/public-listings, /api/products/:productId/image, /api/site/{settings,shows,assets,content} subroutes and /api/reports, stay behind no-store, ADMIN, authenticated throttling, Origin and CSRF protections as applicable. The word “public” in a listing name does not grant anonymous access.
+
+## Deployment and recovery
+
+[Deployment](../DEPLOYMENT.md) describes one Railway Express service with PostgreSQL, private image storage and Vite dist. Express applies Helmet, session and Passport middleware before route dispatch. Production protects /admin before static files and history fallback. Preserve /admin/login access, the secure host-only session cookie, trusted proxy, exact Origin enforcement, CSP, body limits and API JSON errors. Vite proxies /api in development and TEST. Its client gate alone cannot verify production page redirects. Keep existing build, bootstrap, health check and storage configuration. Review the deployment guide's public endpoint and caching descriptions when behavior changes.
+
+The audit began with a clean working tree at `859d139`. Before implementation, verify the full commit ID and working tree again. Ensure any owner-approved changes intended for recovery are captured separately. Create a local backup branch such as `backup/storefront-before-reset` at the verified pre-reset commit and verify it resolves to that commit. Work on a separate branch. Git preserves tracked code only. Keep database records and bucket objects in place. Recover selected code through Git review so subsequent admin fixes survive. Reopening old endpoints requires an explicit security decision.
+
+## Original implementation order
+
+1. Obtain reset approval, record the checkpoint, settle preview links and old URL behavior, then capture synthetic admin and anonymous baselines.
+2. Separate admin preview dependencies and shared tests. Verify editor rendering, image URLs and admin styles before deleting customer imports.
+3. Restrict media and disable feeds and contact together with the new public root in one reviewed change. Preserve the API boundary before SPA fallback.
+4. Render one semantic heading with minimal scoped CSS. Recommend the same placeholder for legacy and unknown public browser paths under the existing fallback. This preserves existing HTTP routing and yields a soft 404. A true 404 would require a separate routing decision. Remove unused customer modules, styling, metadata and fixture references after checking imports.
+5. Run the gates below, review the diff and stop for owner review. No next MVP feature is implied.
+
+## Required regression gates
+
+Use synthetic data and [isolated TEST guidance](../TEST_ENVIRONMENT.md). Avoid live email, production records and destructive setup scripts.
+
+- **Public browser** — test fresh loads, refresh, history, old inventory query links, news slugs, unknown paths and /administrator. Verify one readable heading on phone, tablet and desktop, no overflow or hidden interactive elements, and zero storefront, auth or business fetches from public UI. Inspect built CSS and requests for obsolete assets.
+- **HTTP** — exercise real route composition with anonymous, expired, non-admin and ADMIN sessions. Test each retired method and HEAD, direct image access including unpublished products, bad keys, no-store, zero repository/mail calls for blocked requests and JSON API errors. Preserve health, CSP, login redirects, session renewal checks, logout, CSRF and cross-origin rejection.
+- **Admin** — test /admin/login, /admin and deep refresh, account switching, navigation, Reports, inventory pricing, product editing and Show workflows. Verify listing GET/PATCH, individual and bulk images, asset upload/replacement/removal, inline editorial previews, settings, category assignments and Show visibility with synthetic fixtures. Check the agreed preview-link behavior.
+- **Test discovery** — retain ReportApi.test.tsx under src/client/public or relocate it and update package.json's test:unit glob. ProductImage.test.tsx reads customer and admin files by path. Keep admin assertions. Preserve shared publicInventory, publicSite, storefrontContent, publicContracts, site, image storage/replacement and protected editorial tests. Update auth.integration.test.ts fixtures that currently expect public 200s. Add actual mount-level denial tests alongside contact.integration.test.ts and storefrontContent.test.ts.
+- **Scripts** — remove old catalog assumptions from verify-performance-quick-wins.mjs while retaining admin request counts and editorial saves. Adapt verify-public-site-manager.mjs and verify-product-image-upload.mjs to check protected responses and anonymous denial. Keep verify-storefront-migration.mjs as historical migration evidence. Review fixture safety before running scripts that save settings or upload images.
+- **Build** — run npm test, TypeScript project checks, npm run build, scoped lint and git diff --check. Inspect built static headers and confirm no schema, dependency, deployment or data changes.
+
+## Original review basis and open decisions
+
+Reviewed repository instructions, entry points, imports, route mounts, storage URL generation, security middleware, tests, scripts, [redesign handoff](storefront-redesign.md), [refinement review](storefront-refinement.md), [admin query guide](admin-query-guide.md), deployment and TEST documentation. Historical storefront reviews describe the previous design. Source and route composition govern this reset.
+
+The main blockers to a directory-wide deletion are admin preview imports, cached media and mixed test discovery. The owner decision is how external preview links should behave while publication is paused. Recommended default: keep the homepage link pointing at the placeholder and identify the inventory preview as temporarily unavailable. Production cache contents, external consumers and live infrastructure were outside this source audit. No runtime checks or deployment were performed.

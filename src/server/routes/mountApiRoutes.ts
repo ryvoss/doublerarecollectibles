@@ -3,13 +3,12 @@ import type { Application, RequestHandler, Router } from "express";
 export type ApiRouters = {
   accounting?: Router;
   auth: Router;
-  contact: Router;
   funds: Router;
   inventory: Router;
   orders: Router;
   packPools: Router;
   products: Router;
-  public: Router;
+  media: Router;
   reports: Router;
   sales: Router;
   shows: Router;
@@ -17,13 +16,23 @@ export type ApiRouters = {
   whatIfScenarios: Router;
 };
 
+// Mount before session deserialization so retired URLs never load an account.
+export function blockRetiredStorefront(app: Application, noStore: RequestHandler) {
+  app.use("/api/public", noStore, (req, res, next) => {
+    if (/^\/(?:site|inventory|editorial|news|contact)(?:\/|$)/i.test(req.path)) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
+}
+
 export function mountApiRoutes(
   app: Application,
   routers: ApiRouters,
   adminGuard: RequestHandler,
   security: {
     authenticatedApiLimiter: RequestHandler;
-    contactSubmissionLimiter: RequestHandler;
     csrfProtection: RequestHandler;
     noStore: RequestHandler;
     originProtection: RequestHandler;
@@ -38,16 +47,10 @@ export function mountApiRoutes(
     });
   });
 
-  // Public and authentication routes must stay above the admin guard.
   app.use("/api/public/product-images", security.publicImageLimiter);
   app.use("/api/public/site-assets", security.publicImageLimiter);
   app.use("/api/public", security.publicApiLimiter);
-  app.use("/api/public/contact", security.contactSubmissionLimiter);
-  app.use("/api/public/contact", security.noStore);
-  app.use("/api/public/contact", security.originProtection);
-  app.use("/api/public/contact", routers.contact);
   app.use("/api/auth", security.noStore);
-  app.use("/api/public", routers.public);
   app.use("/api/auth", routers.auth);
 
   // Every API below is private business functionality. Apply no-store first
@@ -57,6 +60,7 @@ export function mountApiRoutes(
   app.use("/api", security.authenticatedApiLimiter);
   app.use("/api", security.originProtection);
   app.use("/api", security.csrfProtection);
+  app.use("/api/public", routers.media);
   app.use("/api/products", routers.products);
   app.use("/api/orders", routers.orders);
   app.use("/api/inventory", routers.inventory);

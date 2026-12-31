@@ -157,7 +157,7 @@ export default function PublicSiteManagerPage() {
           {activeTab === "PRODUCTS" && <ManagerSection title="Products" description="The existing merchandising workflow remains the single source for customer-facing product settings.">
             <div className="storefront-launch-card">
               <div><span className="eyebrow">PRODUCT LISTINGS</span><h4>Manage public products</h4><p>Control visibility, featured status, public and compare-at pricing, descriptions, primary images, and recent price-drop presentation.</p></div>
-              <div className="storefront-launch-card__actions"><button className="primary-button" type="button" onClick={() => setListingManagerOpen(true)}>Open Product Listings</button><button className="secondary-button" type="button" onClick={() => setBulkImagesOpen(true)}>Bulk Upload Images</button><a className="secondary-button" href="/inventory" target="_blank" rel="noreferrer">Preview Inventory</a></div>
+              <div className="storefront-launch-card__actions"><button className="primary-button" type="button" onClick={() => setListingManagerOpen(true)}>Open Product Listings</button><button className="secondary-button" type="button" onClick={() => setBulkImagesOpen(true)}>Bulk Upload Images</button><button type="button" className="secondary-button" disabled>Preview Inventory (unavailable)</button></div>
             </div>
             <div className="storefront-mini-preview" aria-label="Customer product preview example"><div className="storefront-mini-preview__image">Image</div><div><span>Recent Price Drop</span><h4>Customer product name</h4><p>Short descriptions, availability, current price, and compare-at price appear on the customer card.</p><strong>$99.00 <del>$119.00</del></strong><button type="button" disabled>I&apos;m Interested</button></div></div>
           </ManagerSection>}
@@ -237,7 +237,7 @@ function ContentManager({ draft, updateSetting }: { draft: PublicSiteSettings; u
       <TextField multiline label="Body Copy" value={draft.buySellTradeText} maxLength={1000} onChange={(value) => updateSetting("buySellTradeText", value)} />
       <TextField label="CTA Label" value={draft.buySellTradeCtaLabel} maxLength={80} onChange={(value) => updateSetting("buySellTradeCtaLabel", value)} />
     </Subsection>
-    <Subsection title="Contact" description="Reuses the public contact form, email, and Instagram contact options.">
+    <Subsection title="Contact" description="Contact settings are saved while storefront publishing is paused.">
       <TextField label="Contact Heading" value={draft.contactPageTitle} maxLength={160} onChange={(value) => updateSetting("contactPageTitle", value)} />
       <TextField multiline label="Supporting Copy" value={draft.contactText} maxLength={1000} onChange={(value) => updateSetting("contactText", value)} />
       <TextField label="Instagram URL" inputType="url" value={draft.instagramUrl} maxLength={500} required={false} onChange={(value) => updateSetting("instagramUrl", value)} />

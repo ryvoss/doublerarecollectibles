@@ -3,9 +3,7 @@ import { adminQuery } from "../queries/adminQueries";
 import { useState, type FormEvent } from "react";
 import { adminFetch } from "../adminFetch";
 import { ANNOUNCEMENT_TYPES, CONTENT_DESTINATIONS, contentDestinationPath, validateContent, type ContentKind, type StorefrontContent, type StorefrontAnnouncement, type StorefrontNewsPost } from "../../shared/storefrontContent";
-import { AnnouncementCard, NewsArticle } from "../public/StorefrontSections";
-import "../public/PublicTheme.css";
-import "../public/StorefrontRetail.css";
+import { AnnouncementCard, NewsArticle } from "./EditorialPreview";
 
 function initialDraft(kind: ContentKind): Record<string, unknown> {
   if (kind === "categories") return { name: "", slug: "", visible: false, sortOrder: 0, productIds: [] };
@@ -115,7 +113,7 @@ export default function StorefrontContentManager({ kind }: { kind: ContentKind }
             {products.filter((product) => product.internalName.toLocaleLowerCase().includes(productSearch.toLocaleLowerCase())).map((product) => <label key={product.id} className="storefront-editor-checkbox"><input type="checkbox" checked={selectedIds.includes(product.id)} onChange={(event) => update("productIds", event.target.checked ? [...selectedIds, product.id] : selectedIds.filter((value) => value !== product.id))} />{product.internalName}{!product.publicVisible && " (not public)"}</label>)}
           </div></div>}
         </fieldset>
-        {kind !== "categories" && <div className="public-editorial-preview"><p>Customer preview · {text("published") === "true" ? "Published / scheduled" : "Draft"}</p>{kind === "announcements" ? <><AnnouncementCard preview onNavigate={() => undefined} item={{ ...draft as unknown as StorefrontAnnouncement, href: contentDestinationPath(draft.destination as StorefrontAnnouncement["destination"], draft.destinationSlug as string | null), date: draft.startsAt as string | null }} /><p>Destination: {contentDestinationPath(draft.destination as StorefrontAnnouncement["destination"], draft.destinationSlug as string | null)}</p></> : <NewsArticle post={draft as unknown as StorefrontNewsPost} />}</div>}
+        {kind !== "categories" && <div className="public-editorial-preview"><p>Customer preview · {text("published") === "true" ? "Published / scheduled" : "Draft"}</p>{kind === "announcements" ? <><AnnouncementCard item={{ ...draft as unknown as StorefrontAnnouncement, href: contentDestinationPath(draft.destination as StorefrontAnnouncement["destination"], draft.destinationSlug as string | null), date: draft.startsAt as string | null }} /><p>Destination: {contentDestinationPath(draft.destination as StorefrontAnnouncement["destination"], draft.destinationSlug as string | null)}</p></> : <NewsArticle post={draft as unknown as StorefrontNewsPost} />}</div>}
         <footer className="site-manager-actions"><button className="primary-button" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>{id !== null && <button className="danger-button" type="button" disabled={busy} onClick={() => void remove()}>Delete</button>}</footer>
       </form>
     </div>}

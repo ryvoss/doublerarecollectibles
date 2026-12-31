@@ -1,0 +1,31 @@
+.public-editorial-preview {
+  --public-bg: #131517;
+  --public-surface-raised: #232528;
+  --public-text: #f5f2e9;
+  --public-muted: #b8b7b2;
+  --public-gold: #c9af78;
+  --public-border: rgba(214, 216, 220, 0.14);
+  --public-radius-media: 6px;
+  --public-price-drop: #e6aaa4;
+  --public-image-bg: #efeeea;
+  color-scheme: dark;
+}
+.public-editorial-card { display: flex; min-width: 0; gap: 12px; padding: 0 0 12px; border-bottom: 1px solid var(--public-border); color: var(--public-text); text-decoration: none; }
+.public-editorial-card > img { align-self: center; width: 64px; height: 64px; flex-shrink: 0; object-fit: contain; background: var(--public-image-bg); border-radius: var(--public-radius-media); }
+.public-editorial-card > div { min-width: 0; flex: 1; }
+.public-editorial-label { display: block; color: var(--public-muted); font-size: 12px; line-height: 1.5; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+.public-editorial-label.is-price-drop { color: var(--public-price-drop); }
+.public-editorial-card h3 { margin: 6px 0; overflow-wrap: anywhere; font-size: 16px; line-height: 1.35; font-weight: 600; }
+.public-editorial-card p { margin: 0; color: var(--public-muted); font-size: 13px; line-height: 1.55; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.public-editorial-card__footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 8px; color: var(--public-muted); font-size: 12px; }
+.public-editorial-card__footer time { color: var(--public-muted); }
+.public-news-article > time { color: var(--public-muted); font-size: 13px; }
+.public-news-article { max-width: 760px; margin-inline: auto; }
+.public-news-article h1 { margin-top: 16px; }
+.public-news-article > img { width: 100%; max-height: 430px; margin-block: 20px 30px; object-fit: contain; background: #eeede9; }
+.public-news-article__body p { color: var(--public-text); font-size: 16px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.public-editorial-preview { color-scheme: dark; margin: 16px; padding: 20px; border: 1px solid var(--public-border); border-radius: 8px; background: var(--public-bg); color: var(--public-text); font-family: "Segoe UI", system-ui, sans-serif; }
+.public-editorial-preview > p { color: var(--public-muted); font-size: 12px; overflow-wrap: anywhere; }
+.public-editorial-preview .public-editorial-card { max-width: 380px; }
+.public-editorial-preview .public-news-article h1 { font-size: 28px; overflow-wrap: anywhere; }
+.public-editorial-preview .public-news-article__body { max-height: 320px; overflow-y: auto; }

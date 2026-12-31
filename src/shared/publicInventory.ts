@@ -23,19 +23,6 @@ export function publicAvailabilityForUnits(
   return "IN_STOCK";
 }
 
-export type PublicInventoryItem = {
-  id: number;
-  name: string;
-  shortDescription: string | null;
-  imageUrl: string | null;
-  displayPrice: number | null;
-  compareAtPrice: number | null;
-  recentPriceDrop: boolean;
-  featured: boolean;
-  availability: PublicInventoryAvailability;
-  moreArrivingSoon: boolean;
-};
-
 export type AdminPublicListingItem = {
   id: number;
   internalName: string;
@@ -108,87 +95,6 @@ export function isRecentPriceDrop(
   const changedAt = new Date(state.priceUpdatedAt).getTime();
   const age = now.getTime() - changedAt;
   return Number.isFinite(changedAt) && age >= 0 && age <= RECENT_PRICE_DROP_DAYS * DAY_IN_MILLISECONDS;
-}
-
-export type PublicMerchandisingBadge =
-  | "RECENT_PRICE_DROP"
-  | "COMING_SOON"
-  | "LOW_STOCK"
-  | "SOLD_OUT"
-  | "FEATURED";
-
-export function primaryMerchandisingBadge(
-  product: Pick<PublicInventoryItem, "availability" | "featured" | "recentPriceDrop">,
-): PublicMerchandisingBadge | null {
-  // Zero-on-hand inventory leads with Coming Soon so a price drop never implies
-  // that the product is immediately available.
-  if (product.availability === "COMING_SOON") return "COMING_SOON";
-  if (product.recentPriceDrop) return "RECENT_PRICE_DROP";
-  if (product.availability === "LOW_STOCK") return "LOW_STOCK";
-  if (product.availability === "SOLD_OUT") return "SOLD_OUT";
-  if (product.featured) return "FEATURED";
-  return null;
-}
-
-export function selectHomepageMerchandise(
-  products: PublicInventoryItem[],
-  options: number | {
-    limit: number;
-    prioritizeRecentDrops: boolean;
-    includeFeatured: boolean;
-    includeComingSoon: boolean;
-    fallback: "NONE" | "AVAILABLE" | "INCLUDING_SOLD_OUT";
-  } = 4,
-) {
-  const config = typeof options === "number" ? {
-    limit: options,
-    prioritizeRecentDrops: true,
-    includeFeatured: true,
-    includeComingSoon: true,
-    fallback: "AVAILABLE" as const,
-  } : options;
-  const selected: PublicInventoryItem[] = [];
-  const seen = new Set<number>();
-  const available = products.filter(product =>
-    product.availability !== "SOLD_OUT" &&
-    (config.includeComingSoon || product.availability !== "COMING_SOON")
-  );
-  const soldOut = products.filter(product => product.availability === "SOLD_OUT");
-  const groups: PublicInventoryItem[][] = [];
-  if (config.prioritizeRecentDrops) groups.push(available.filter(product => product.recentPriceDrop));
-  if (config.includeFeatured) groups.push(available.filter(product => product.featured));
-  if (config.includeComingSoon) groups.push(available.filter(product => product.availability === "COMING_SOON"));
-  if (config.fallback !== "NONE") groups.push(available);
-  if (config.fallback === "INCLUDING_SOLD_OUT") {
-    groups.push(soldOut.filter(product =>
-      (config.prioritizeRecentDrops && product.recentPriceDrop) ||
-      (config.includeFeatured && product.featured)
-    ), soldOut);
-  }
-
-  const availableGroups = groups.filter((group) => group.some((product) => product.availability !== "SOLD_OUT"));
-  // Rotate the configured sources so a run of drops cannot crowd out featured
-  // and inbound picks. Deduplicate overlap, then use sold out only as fallback.
-  let added = true;
-  while (added && selected.length < config.limit) {
-    added = false;
-    for (const group of availableGroups) {
-      const product = group.find((item) => !seen.has(item.id));
-      if (!product) continue;
-      seen.add(product.id); selected.push(product); added = true;
-      if (selected.length === config.limit) return selected;
-    }
-  }
-  for (const group of groups) for (const product of group) {
-    if (seen.has(product.id)) continue;
-    seen.add(product.id); selected.push(product);
-    if (selected.length === config.limit) return selected;
-  }
-  return selected;
-}
-
-export function selectComingSoonProducts(products: PublicInventoryItem[], limit = 4) {
-  return products.filter((product) => product.availability === "COMING_SOON").slice(0, limit);
 }
 
 export function resolvePublicPriceUpdate(

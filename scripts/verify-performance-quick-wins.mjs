@@ -14,11 +14,12 @@ import { createRoot } from 'react-dom/client';
 import Reports from './src/client/pages/ReportsPage';
 import App from './src/App';
 import RootApp from './src/RootApp';
+import Manager from './src/client/pages/PublicSiteManagerPage';
+import { PUBLIC_SITE_DEFAULTS, EMPTY_PUBLIC_SITE_ASSETS } from './src/shared/publicSite';
 import Editor from './src/client/components/StorefrontContentManager';
 import AdminQueryProvider from './src/client/queries/AdminQueryProvider';
 import { adminQuery } from './src/client/queries/adminQueries';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { PublicCatalogProvider, usePublicCatalog } from './src/client/public/PublicCatalog';
 window.React = React;
 const root = createRoot(document.getElementById('root'));
 const editor = createRoot(document.getElementById('editor'));
@@ -51,6 +52,7 @@ window.fetch = async (url, init = {}) => {
     return Response.json(emptyPerformance(0));
   }
   if (url === '/api/auth/csrf') return Response.json({csrfToken:'x'.repeat(40)});
+  if (url === '/api/site') return Response.json({settings:PUBLIC_SITE_DEFAULTS, assets:EMPTY_PUBLIC_SITE_ASSETS, nextShow:null});
   if (url === '/api/site/content') return Response.json({categories:[],news:[],announcements:[]});
   if (url === '/api/auth/session') return Response.json({authenticated:true,user:{id:1},cacheScope:sessionScope});
   if (url === '/api/auth/logout') return new Response(null, {status:204});
@@ -89,7 +91,8 @@ window.fetch = async (url, init = {}) => {
 window.mount = kind => {
   root.render(kind === 'reports' ? <AdminQueryProvider><Reports/></AdminQueryProvider> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : kind === 'shared' ? <AdminQueryProvider><SharedProbe/><SharedProbe/></AdminQueryProvider> : null);
 };
-window.mountEditor = () => editor.render(<AdminQueryProvider><Editor kind="categories"/></AdminQueryProvider>);
+window.mountManager = () => editor.render(<AdminQueryProvider><Manager/></AdminQueryProvider>);
+window.mountEditor = (kind = 'categories') => editor.render(<AdminQueryProvider><Editor key={kind} kind={kind}/></AdminQueryProvider>);
 function SharedProbe() {
   const client = useQueryClient();
   window.inspectedClient = client;
@@ -98,8 +101,6 @@ function SharedProbe() {
   const products = useQuery(adminQuery.products());
   return <span className="probe">{inventory.data && funds.data && products.data ? 'ready' : 'pending'}</span>;
 }
-function CatalogState() { const catalog = usePublicCatalog(); return <span id="catalog-state">{catalog.loading ? 'loading' : 'ready'}</span>; }
-window.catalog = pathname => root.render(<PublicCatalogProvider pathname={pathname}><CatalogState/></PublicCatalogProvider>);
 window.change = (selector, value) => {
   const element = document.querySelector(selector);
   const prototype = element.tagName === 'SELECT' ? HTMLSelectElement.prototype : element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -114,8 +115,9 @@ window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, define: { 'import.meta.env.MODE': '"test"' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
 const server = createServer(async (req, res) => {
-  if (req.url === "/fixture.js") { res.setHeader("Content-Type", "text/javascript"); res.end(await readFile(path.join(output, "fixture.js"))); }
-  else res.end('<div id="root"></div><div id="editor"></div><script type="module" src="/fixture.js"></script>');
+  if (req.url === "/fixture.css") { res.setHeader("Content-Type", "text/css"); res.end(await readFile(path.join(output, "fixture.css"))); }
+  else if (req.url === "/fixture.js") { res.setHeader("Content-Type", "text/javascript"); res.end(await readFile(path.join(output, "fixture.js"))); }
+  else res.end('<style>body{margin:0}</style><link rel="stylesheet" href="/fixture.css"><div id="root"></div><div id="editor"></div><script type="module" src="/fixture.js"></script>');
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const chrome = process.env.STOREFRONT_QA_CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -154,7 +156,23 @@ try {
   const count = url => evaluate(`requests.filter(r => r.url === ${JSON.stringify(url)}).length`);
   await call("Page.navigate", {url:`http://127.0.0.1:${server.address().port}`});
   await waitFor("window.ready");
-  await evaluate("mount('reports')");
+  for (const [width, height, route] of [[375, 812, "/"], [820, 1180, "/inventory?q=box"], [1440, 900, "/news/old"], [320, 640, "/unknown"]]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
+    await evaluate("history.replaceState({}, '', " + JSON.stringify(route) + "); requests=[]; mount('root')");
+    await waitFor("document.querySelector('#root > h1')");
+    await pause(80);
+    assert.equal(await evaluate("document.querySelector('#root').innerText.trim()"), "Double Rare Collectibles");
+    assert.equal(await evaluate("document.querySelectorAll('#root *').length"), 1);
+    assert.equal(await evaluate("requests.length"), 0);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#root h1')).backgroundColor"), "rgb(255, 255, 255)");
+    assert.equal(await evaluate("Math.abs(document.querySelector('#root h1').getBoundingClientRect().height - innerHeight) < 1"), true);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await evaluate("mount('none')");
+    await waitFor("!document.querySelector('#root h1')");
+  }
+  await call("Emulation.clearDeviceMetricsOverride");
+  await evaluate("history.replaceState({}, '', '/'); mount('reports')");
+  console.log('PASS placeholder and legacy routes without API requests');
   await waitFor("document.querySelector('.report-metrics')");
   assert.equal(await count("/api/inventory"), 1);
   await evaluate("holdPerformance = true; change('.report-filters select', 'month')");
@@ -221,20 +239,23 @@ try {
   console.log('PASS Phase 2: simultaneous requests share one read; auth loss clears query data');
 
   await evaluate("mount('none')"); await pause(50);
-  await evaluate("requests = []; window.clock = 100000; Date.now = () => clock; catalog('/')");
-  await waitFor("document.querySelector('#catalog-state')?.textContent === 'ready'");
-  await evaluate("clock += 59000; window.dispatchEvent(new Event('focus'))"); await pause(60);
-  assert.equal(await count("/api/public/inventory"), 1);
-  await evaluate("catalog('/inventory')");
-  await waitFor("requests.length === 2 && document.querySelector('#catalog-state')?.textContent === 'ready'");
-  await evaluate("clock += 2000; window.dispatchEvent(new Event('focus'))"); await pause(60);
-  assert.equal(await count("/api/public/inventory"), 2);
-  await evaluate("clock += 60000; window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))");
-  await waitFor("requests.length === 3 && document.querySelector('#catalog-state')?.textContent === 'ready'");
-  assert.equal(await count("/api/public/inventory"), 3);
-  console.log('PASS Catalog: success timestamp, fresh focus, stale focus, navigation resets freshness');
-
+  await evaluate("requests = []; window.clock = 100000; Date.now = () => clock");
   await evaluate("mount('none')"); await pause(50);
+  await evaluate("mountManager()");
+  await waitFor("document.querySelector('#editor .site-manager-preview-link') && requests.some(r => r.url === '/api/site')");
+  assert.equal(await evaluate("document.querySelector('#editor .site-manager-preview-link').pathname"), "/");
+  await evaluate("[...document.querySelectorAll('#editor .site-manager-tabs button')].find(b=>b.textContent==='Products').click()");
+  await waitFor("document.querySelector('#editor .storefront-launch-card button:disabled')?.textContent.includes('Preview Inventory')");
+  assert.equal(await evaluate("document.querySelectorAll('#editor .storefront-launch-card button:enabled').length"), 2);
+  assert.equal(await evaluate("requests.some(r => r.url.startsWith('/api/public/'))"), false);
+  console.log('PASS Manager links, listing and bulk image controls');
+  for (const [kind, selector] of [['announcements', 'article h3'], ['news', 'article h1']]) {
+    await evaluate("mountEditor(" + JSON.stringify(kind) + ")");
+    await waitFor("document.querySelector('#editor .public-editorial-preview " + selector + "')");
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#editor .public-editorial-preview')).color"), "rgb(245, 242, 233)");
+    assert.equal(await evaluate("document.querySelectorAll('#editor article a').length"), 0);
+  }
+  console.log('PASS isolated announcement and news previews');
   await evaluate("requests = []; mount('admin'); mountEditor()");
   await waitFor("document.querySelector('#editor form') && requests.some(r=>r.url==='/api/inventory')");
   await pause(100);

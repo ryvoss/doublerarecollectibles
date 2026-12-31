@@ -1,3 +1,4 @@
+import { createAdminMediaRouter } from "../routes/adminMedia";
 import { createBusinessIntelligenceHandler } from "../reporting/businessIntelligenceHandler";
 import { createAccountingRouter } from "../routes/accounting";
 import { expenseTestDatabase } from "../services/businessExpenseTestDatabase";
@@ -20,11 +21,10 @@ import { requireAdmin, requireAdminPage } from "./authorization";
 import { hashAdminPassword } from "./credentials";
 import { createAdminPassport, type AdminAuthenticationRecord } from "./passportFactory";
 import { createAuthRouter } from "../routes/auth";
-import { mountApiRoutes } from "../routes/mountApiRoutes";
+import { blockRetiredStorefront, mountApiRoutes } from "../routes/mountApiRoutes";
 import { requireValidCsrf } from "../security/csrf";
 import {
   authenticatedApiLimiter,
-  contactSubmissionLimiter,
   createSameOriginWriteProtection,
   noStore,
   permissionsPolicy,
@@ -34,8 +34,6 @@ import {
 } from "../security/httpSecurity";
 import { safeErrorHandler } from "../security/errorHandler";
 import { developmentErrorDetails } from "../security/logging";
-import { toPublicInventoryItem, toPublicSiteSettings } from "../services/publicContracts";
-import { EMPTY_PUBLIC_SITE_ASSETS, PUBLIC_SITE_DEFAULTS } from "../../shared/publicSite";
 
 const username = "security-integration-admin";
 const password = "test-only-password-phrase";
@@ -53,6 +51,7 @@ const app = express();
 app.disable("x-powered-by");
 app.use(securityHeaders(true));
 app.use(permissionsPolicy);
+blockRetiredStorefront(app, noStore);
 app.use(express.json({ limit: "256kb", strict: true }));
 app.use(session({
   name: sessionCookieName(false),
@@ -64,25 +63,6 @@ app.use(session({
 app.use(testPassport.initialize());
 app.use(testPassport.session());
 
-const publicRouter = Router();
-publicRouter.get("/inventory", (_req, res) => res.json([toPublicInventoryItem({
-  id: 7,
-  name: "Internal catalog name",
-  displayName: "Customer name",
-  shortDescription: "Customer description",
-  publicPrice: 12.5,
-  compareAtPrice: 15,
-  priceUpdatedAt: new Date(),
-  expectedSalePrice: 14,
-  featured: true,
-  inventoryBatches: [{ quantityPurchased: 4, quantityReceived: 4, quantitySold: 0, quantityConverted: 0 }],
-}, "/api/public/product-images/7/image.png")]));
-publicRouter.get("/site", (_req, res) => res.json({
-  settings: toPublicSiteSettings(PUBLIC_SITE_DEFAULTS),
-  assets: EMPTY_PUBLIC_SITE_ASSETS,
-  nextShow: null,
-}));
-
 function readableRouter(path = "/") {
   const router = Router();
   router.get(path, (_req, res) => res.json([]));
@@ -92,8 +72,6 @@ function readableRouter(path = "/") {
 const siteContentRouter = readableRouter();
 siteContentRouter.use("/content", createStorefrontContentRouter({
   read: async () => ({ categories: [], news: [], announcements: [] }),
-  listNewsPage: async () => ({ posts: [], hasMore: false }),
-  findNewsArticle: async () => null,
   save: async () => { contentMutationCount += 1; },
   remove: async () => { contentMutationCount += 1; },
 }));
@@ -132,6 +110,17 @@ const whatIfRouter = readableRouter();
 whatIfRouter.use("/orders", createOrderWhatIfRouter(orderPlanningStore.database));
 
 const accountingStore = expenseTestDatabase();
+let mediaReads = 0;
+async function readFixture() {
+  mediaReads++;
+  return { data: Buffer.from("fixture"), mimeType: "image/png" };
+}
+const media = createAdminMediaRouter({
+  hasProductImage: async (id, key) => id === 7 && key === "products/7/image.png",
+  hasSiteAsset: async (type, key) => type === "PRIMARY_LOGO" && key === "site-assets/primary-logo/image.png",
+  readProductImage: readFixture,
+  readSiteAsset: readFixture,
+});
 mountApiRoutes(app, {
   accounting: createAccountingRouter(accountingStore.db),
   auth: createAuthRouter({
@@ -140,13 +129,12 @@ mountApiRoutes(app, {
     csrfProtection: requireValidCsrf,
     originProtection,
   }),
-  contact: Router(),
   funds: readableRouter("/summary"),
   inventory: inventoryRouter,
   orders: readableRouter(),
   packPools: readableRouter(),
   products: productsRouter,
-  public: publicRouter,
+  media,
   reports: reportsRouter,
   sales: salesRouter,
   shows: readableRouter(),
@@ -154,7 +142,6 @@ mountApiRoutes(app, {
   whatIfScenarios: whatIfRouter,
 }, requireAdmin, {
   authenticatedApiLimiter,
-  contactSubmissionLimiter,
   csrfProtection: requireValidCsrf,
   noStore,
   originProtection,
@@ -185,17 +172,49 @@ async function csrf(agent: ReturnType<typeof request.agent>) {
   return response.body.csrfToken as string;
 }
 
-test("public APIs remain available without a session", async () => {
+test("retired storefront requests end before sessions, queries and mail", async () => {
   await request(app).get("/api/health").expect(200);
-  const inventory = await request(app).get("/api/public/inventory").expect(200);
-  assert.deepEqual(Object.keys(inventory.body[0]).sort(), [
-    "availability", "compareAtPrice", "displayPrice", "featured", "id", "imageUrl", "moreArrivingSoon", "name", "recentPriceDrop", "shortDescription",
-  ]);
-  assert.doesNotMatch(JSON.stringify(inventory.body), /landed|cost|cogs|quantity|margin|profit|batch|order|fund|internal/i);
-  const site = await request(app).get("/api/public/site").expect(200);
-  assert.deepEqual(Object.keys(site.body).sort(), ["assets", "nextShow", "settings"]);
-  assert.deepEqual(Object.keys(site.body.settings).sort(), Object.keys(PUBLIC_SITE_DEFAULTS).sort());
-  assert.deepEqual(Object.keys(site.body.assets).sort(), Object.keys(EMPTY_PUBLIC_SITE_ASSETS).sort());
+  const agent = request.agent(app);
+  await login(agent);
+  for (const client of [agent, request(app)]) {
+    for (const path of ["site", "inventory", "editorial", "news?page=2", "news/story", "contact/"]) {
+      const url = "/api/public/" + path;
+      await client.get(url).expect(404, "").expect("Cache-Control", /no-store/);
+      await client.head(url).expect(404).expect("Cache-Control", /no-store/);
+    }
+    await client.post("/api/public/contact").set("Origin", testOrigin).send({}).expect(404, "").expect("Cache-Control", /no-store/);
+  }
+});
+
+test("admin media requires a current session even on HEAD", async () => {
+  const agent = request.agent(app);
+  const before = mediaReads;
+  for (const path of ["/api/public/product-images/7/image.png", "/api/public/site-assets/primary-logo/image.png"]) {
+    await request(app).get(path).expect(401).expect("Cache-Control", /no-store/);
+    await request(app).head(path).expect(401);
+  }
+  assert.equal(mediaReads, before);
+  const nonAdmin = express();
+  nonAdmin.use((req, _res, next) => {
+    Object.assign(req, { isAuthenticated: () => true, user: { role: "VIEWER" } });
+    next();
+  });
+  nonAdmin.use("/api/public", noStore, requireAdmin, media);
+  await request(nonAdmin).get("/api/public/product-images/7/image.png").expect(403);
+  await request(nonAdmin).get("/api/public/site-assets/primary-logo/image.png").expect(403);
+  assert.equal(mediaReads, before);
+  await login(agent);
+  for (const path of ["/api/public/product-images/7/image.png", "/api/public/site-assets/primary-logo/image.png"]) {
+    await agent.get(path).expect(200).expect("Cache-Control", "private, no-store").expect("Content-Type", "image/png");
+    await agent.head(path).expect(200);
+  }
+  await agent.get("/api/public/product-images/7/removed.png").expect(404);
+  await agent.get("/api/public/site-assets/constructor/image.png").expect(404);
+  assert.equal(mediaReads, before + 4);
+  const token = await csrf(agent);
+  await agent.post("/api/auth/logout").set("Origin", testOrigin).set("X-CSRF-Token", token).expect(204);
+  await agent.get("/api/public/product-images/7/image.png").expect(401);
+  assert.equal(mediaReads, before + 4);
 });
 
 test("every internal router rejects unauthenticated requests", async () => {
@@ -324,7 +343,7 @@ test("ADMIN login grants access and CSRF-protected logout invalidates the sessio
 });
 
 test("security headers are present on public responses", async () => {
-  const response = await request(app).get("/api/public/site").expect(200);
+  const response = await request(app).get("/api/health").expect(200);
   assert.equal(response.headers["x-content-type-options"], "nosniff");
   assert.equal(response.headers["x-frame-options"], "DENY");
   assert.equal(response.headers["x-powered-by"], undefined);

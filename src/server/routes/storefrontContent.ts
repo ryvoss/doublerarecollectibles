@@ -1,8 +1,7 @@
 import { Router } from "express";
-import { publicEditorial, validStorefrontSlug, validateContent, type ContentKind } from "../../shared/storefrontContent";
+import { validateContent, type ContentKind } from "../../shared/storefrontContent";
 import type { StorefrontRepository } from "../services/storefrontContent";
 import { StorefrontInputError } from "../services/storefrontContent";
-import { logServerError } from "../security/logging";
 
 const kinds = new Set(["categories", "news", "announcements"]);
 function contentKind(value: unknown): ContentKind | null { return typeof value === "string" && kinds.has(value) ? value as ContentKind : null; }
@@ -41,34 +40,6 @@ export function createStorefrontContentRouter(repository: StorefrontRepository) 
       if ((error as { code?: string })?.code === "P2025") return res.status(404).json({ error: "Content not found" });
       next(error);
     }
-  });
-  return router;
-}
-
-export function createPublicEditorialRouter(repository: StorefrontRepository, publicProductIds: () => Promise<number[]>) {
-  const router = Router();
-  // Drafts, schedules, assignments to private Products, and admin IDs never enter these responses.
-  router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  router.get("/editorial", async (_req, res) => {
-    try {
-      const [content, ids] = await Promise.all([repository.read(false), publicProductIds()]);
-      res.json(publicEditorial(content, ids));
-    } catch (error) { logServerError("Public editorial loading failed", error); res.status(503).json({ error: "Updates are temporarily unavailable" }); }
-  });
-  router.get("/news", async (req, res) => {
-    const page = Number(req.query.page ?? 1);
-    if (!Number.isSafeInteger(page) || page < 1 || page > 10000) return res.status(400).json({ error: "Invalid page" });
-    try {
-      res.json(await repository.listNewsPage(page));
-    } catch (error) { logServerError("Public news loading failed", error); res.status(503).json({ error: "News is temporarily unavailable" }); }
-  });
-  router.get("/news/:slug", async (req, res) => {
-    if (typeof req.params.slug !== "string" || !validStorefrontSlug(req.params.slug)) return res.status(404).json({ error: "Article not found" });
-    try {
-      const article = await repository.findNewsArticle(req.params.slug);
-      if (!article) return res.status(404).json({ error: "Article not found" });
-      res.json(article);
-    } catch (error) { logServerError("Public article loading failed", error); res.status(503).json({ error: "News is temporarily unavailable" }); }
   });
   return router;
 }

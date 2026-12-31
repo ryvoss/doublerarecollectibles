@@ -56,21 +56,3 @@ test("published announcements reject hidden category and draft news destinations
   await repository.save("announcements", null, { ...item, published: false });
   assert.equal(writes.length, 1);
 });
-
-test("public news queries paginate in PostgreSQL, exclude drafts, and do not fetch listing bodies", async () => {
-  const queries: Array<Record<string, unknown>> = [];
-  const row = { title: "News", slug: "news", summary: "Summary", imageUrl: null, publishAt: new Date("2026-01-01T00:00:00Z") };
-  const repository = createStorefrontRepository({ storefrontNewsPost: {
-    findMany: async (query: Record<string, unknown>) => { queries.push(query); return Array.from({ length: 13 }, () => row); },
-    findFirst: async (query: Record<string, unknown>) => { queries.push(query); return { ...row, body: "Plain text" }; },
-  } } as unknown as typeof prisma);
-  const result = await repository.listNewsPage(2);
-  assert.equal(result.posts.length, 12); assert.equal(result.hasMore, true);
-  assert.equal(queries[0]!.skip, 12); assert.equal(queries[0]!.take, 13);
-  assert.equal((queries[0]!.where as { published: boolean }).published, true);
-  assert.equal("body" in (queries[0]!.select as object), false);
-  const article = await repository.findNewsArticle("news");
-  assert.equal(article?.body, "Plain text");
-  assert.equal((queries[1]!.where as { slug: string }).slug, "news");
-  assert.equal((queries[1]!.where as { published: boolean }).published, true);
-});
