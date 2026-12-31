@@ -1,4 +1,4 @@
-import type { InventoryProduct } from "./ProductCard";
+import type { InventoryProduct } from "./inventoryBrowse";
 
 // Neutral stand-ins for packaging. All three have different intrinsic proportions.
 function packageImage(width: number, height: number) {
@@ -17,15 +17,17 @@ export function previewProducts(): InventoryProduct[] {
   const set = packageImage(200, 94);
 
   return [
-    { id: "box-1", name: "Scarlet & Violet 151", type: "Booster box", language: "Japanese", price: "$129.00", availability: "In stock", image: box },
-    { id: "set-1", name: "Prismatic Evolutions Super Premium Collection", type: "Collection box", language: "English", price: "$149.95", availability: "Low stock", image: set },
-    { id: "pack-1", name: "Terastal Festival ex", type: "Booster pack", language: "Japanese", price: "$8.50", availability: "In stock", image: pack },
-    { id: "box-2", name: "Destined Rivals", type: "Elite Trainer Box", language: "English", price: "$84.99", availability: "Sold out", image: null },
-    { id: "pack-2", name: "Glory of Team Rocket", type: "Booster pack", language: "Korean", price: "$4.25", availability: "In stock", image: pack },
-    { id: "box-3", name: "Black Bolt", type: "Booster box", language: "Japanese", price: "$76.00", availability: "In stock", image: box },
-    { id: "set-2", name: "Charizard ex Special Collection", type: "Collection box", language: "English", price: "$36.50", availability: "Low stock", image: set },
-    { id: "box-4", name: "Eevee Heroes", type: "Booster box", language: "Korean", price: "$54.99", availability: "Sold out", image: box },
-    { id: "set-3", name: "Sword & Shield Ultra-Premium Collection: Charizard", type: "Premium collection", language: "English", price: "$1,049.00", availability: "In stock", image: set },
-    { id: "box-5", name: "White Flare", type: "Booster bundle", language: "English", price: "$32.00", availability: "In stock", image: null },
+    { id: "box-1", name: "Scarlet & Violet 151", set: "Pokemon Card 151", type: "Booster box", language: "Japanese", priceCents: 12900, availability: "In stock", image: box },
+    { id: "set-1", name: "Prismatic Evolutions Super Premium Collection", type: "Collection box", language: "English", priceCents: 14995, availability: "Low stock", image: set },
+    { id: "pack-1", name: "Terastal Festival ex", type: "Booster pack", language: "Japanese", priceCents: 850, availability: "In stock", image: pack },
+    { id: "cn-1", name: "Collect 151: Journey", set: "Collect 151", type: "Booster box", language: "Simplified Chinese", priceCents: 6850, availability: "In stock", image: box },
+    { id: "box-2", name: "Destined Rivals", type: "Elite Trainer Box", language: "English", priceCents: 8499, availability: "Sold out", image: null },
+    { id: "pack-2", name: "Glory of Team Rocket", set: "Scarlet & Violet", type: "Booster pack", language: "Korean", priceCents: 425, availability: "In stock", image: pack },
+    { id: "box-3", name: "Black Bolt", type: "Booster box", language: "Japanese", priceCents: 7600, availability: "In stock", image: box },
+    { id: "set-2", name: "Charizard ex Special Collection", type: "Collection box", language: "English", priceCents: 3650, availability: "Low stock", image: set },
+    { id: "box-4", name: "Eevee Heroes", type: "Booster box", language: "Korean", priceCents: 5499, availability: "Sold out", image: box },
+    { id: "set-3", name: "Sword & Shield Ultra-Premium Collection: Charizard", type: "Collection box", language: "English", priceCents: 104900, availability: "In stock", image: set },
+    { id: "cn-2", name: "Gem Pack Vol. 2", set: "Eevee", type: "Booster pack", language: "Simplified Chinese", priceCents: 625, availability: "Low stock", image: pack },
+    { id: "box-5", name: "White Flare", set: "Black Bolt and White Flare", type: "Booster bundle", language: "English", priceCents: 3200, availability: "In stock", image: null },
   ];
 }

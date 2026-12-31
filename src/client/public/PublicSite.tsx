@@ -13,10 +13,11 @@ const pages = [
 
 type PublicSiteProps = {
   pathname: string;
-  onNavigate: (path: string) => void;
+  search: string;
+  onNavigate: (path: string, replace?: boolean) => void;
 };
 
-export default function PublicSite({ pathname, onNavigate }: PublicSiteProps) {
+export default function PublicSite({ pathname, search, onNavigate }: PublicSiteProps) {
   const page = pages.find(item => item.path === pathname) ?? pages[0]!;
   const Page = page.component;
   const main = useRef<HTMLElement>(null);
@@ -39,7 +40,7 @@ export default function PublicSite({ pathname, onNavigate }: PublicSiteProps) {
     <div className="public-site">
       <PublicHeader key={pathname} page={page} onNavigate={navigate} />
       <main ref={main} tabIndex={-1} aria-label={page.label}>
-        <Page />
+        <Page search={search} onNavigate={onNavigate} />
       </main>
     </div>
   );

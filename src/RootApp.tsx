@@ -180,14 +180,15 @@ function RootApp() {
     );
   }
 
-  function navigate(path: string) {
+  function navigate(path: string, replace = false) {
     if (path !== window.location.pathname + window.location.search + window.location.hash) {
-      window.history.pushState({}, "", path);
+      if (replace) window.history.replaceState({}, "", path);
+      else window.history.pushState({}, "", path);
       setPathname(path);
     }
   }
 
-  return <PublicSite pathname={pathname} onNavigate={navigate} />;
+  return <PublicSite pathname={pathname} search={locationPath.slice(pathname.length)} onNavigate={navigate} />;
 }
 
 export default RootApp;

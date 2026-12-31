@@ -1,8 +1,42 @@
 # Double Rare Collectibles — Storefront rebuild
 
-## Inventory layout and product grid | December 30, 2026
+## Inventory browsing preview | December 30, 2026
 
-The Inventory route keeps the public shell, 72rem content limit, fluid gutters and local Manrope. A compact heading and toolbar lead directly to the count and product list. The development preview pairs a search field and sort selector with a compact Filters button on smaller screens. Wider layouts put product type, language and availability selectors in a left sidebar. All controls are disabled and excluded from keyboard navigation. Cards are plain list items without actions or links.
+**Production remains unpublished.** The public /inventory page shows its heading and the message "Inventory listings are not available yet." It makes no business or session requests. Query parameters cannot enable the fixture catalog. The layout and browsing controls appear only under the existing Vite DEV check in development or isolated test mode. Use `npm run dev` or `npm run dev:test` on a private machine. No database, private images or API server is needed to preview the page.
+
+### Layout
+
+[InventoryPage](../src/client/public/InventoryPage.tsx) uses the full centered 72rem public container. Search comes first below the compact heading, followed by a horizontal category strip, language, In Stock Only and sorting, then the result count and grid. The selected category uses a gold underline and aria-pressed. On small screens the categories scroll within their own row. The stock checkbox sits below the two selects when space is tight. There is no sidebar or separate Apply step.
+
+| Available content width | Columns | Verified viewport widths |
+| --- | --- | --- |
+| Under 38rem | 2 | 320, 375, 390px |
+| 38rem to below 55rem | 3 | 768px |
+| 55rem and up | 4 | 1024, 1440, 1920px |
+
+[ProductCard](../src/client/public/ProductCard.tsx) keeps the square contain frame, neutral packaging stand-ins and missing-image fallback. The five subgrid tracks align the image, wrapping title, combined language and type, off-white USD price and stock text within each row. Green, muted amber and gray dots supplement the written statuses. Cards have no links or actions.
+
+### Browsing and history
+
+[Preview fixtures](../src/client/public/inventoryFixtures.ts) contain twelve examples across five types and four languages, including Simplified Chinese. Preview prices use integer cents. The grid count identifies preview data. Categories and languages come from the whole fixture list so users can change their selection even with zero results.
+
+[Browsing rules](../src/client/public/inventoryBrowse.ts) read the URL on each change. For example, `/inventory?q=eevee&type=Booster+pack&language=Simplified+Chinese&stock=1&sort=price-asc` combines all five choices.
+
+- `q` matches every whitespace-separated term, case-insensitively and in any order, across name, set, language and product type. Clear search leaves other selections intact.
+- `type` and `language` select exact fixture values. All Products removes the type filter. `stock=1` keeps both in-stock and low-stock products.
+- With no sort parameter, available products come first and each group retains catalog order. `price-asc`, `price-desc` and `name` use the explicit order across every match, including sold-out items. Unknown options fall back to defaults.
+- Clear Filters removes search, category, language and stock together while preserving the chosen sort. When a combination yields zero matches the result area explains how to recover. The live count announces changes and the clearing actions return focus to search.
+- The existing public history handler records individual control changes. A continuous search edit replaces its intermediate keystrokes after the first change. Back, Forward and refresh restore the query. No stored business settings change.
+
+### Validation
+
+The isolated Chrome fixture checks layout, horizontal scrolling, long names, missing images, status and price alignment, native keyboard interaction, multi-term search, sorting, combined filters, zero matches, clearing and history restoration. The production build served over loopback was checked at all six requested widths with preview-like URL parameters. Only the unpublished message appeared. The built JavaScript excluded the preview product names, fixture prices and availability strings. Existing admin browser regression checks still run against synthetic responses. Physical devices, real customer inventory and production infrastructure are outside this phase.
+
+
+
+## Initial inventory grid (superseded by browsing preview) | December 30, 2026
+
+This historical layout preceded the browsing preview above. The Inventory route keeps the public shell, 72rem content limit, fluid gutters and local Manrope. A compact heading and toolbar lead directly to the count and product list. The development preview pairs a search field and sort selector with a compact Filters button on smaller screens. Wider layouts put product type, language and availability selectors in a left sidebar. All controls are disabled and excluded from keyboard navigation. Cards are plain list items without actions or links.
 
 | Available inventory width | Columns | Filter placement |
 | --- | --- | --- |
@@ -30,7 +64,7 @@ The approved customer MVP has two goals: browse current inventory and find upcom
 | Primary link | Path | Current main content |
 | --- | --- | --- |
 | Home | / | Empty |
-| Inventory | /inventory | Layout preview in development and TEST. Availability message in production. |
+| Inventory | /inventory | Interactive preview in development and TEST. Unpublished message in production. |
 | Shows | /shows | Shows heading only |
 
 The original icon and two-line wordmark now form a single Home link. Native links preserve modified clicks and direct addresses. The current primary link has a gold underline and aria-current="page". From 40rem up, the brand and navigation share a single row in the 72rem container. Below that breakpoint, a 44px Menu button expands the same navigation below the brand in document flow. Enter and Space toggle the button, Tab moves through links, and Escape closes the menu and restores button focus. Choosing a destination closes the menu and focuses the named main landmark.

@@ -1,12 +1,6 @@
-export type InventoryProduct = {
-  id: string;
-  name: string;
-  language: string;
-  type: string;
-  price: string;
-  availability: "In stock" | "Low stock" | "Sold out";
-  image: string | null;
-};
+import type { InventoryProduct } from "./inventoryBrowse";
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export default function ProductCard({ product }: { product: InventoryProduct }) {
   return (
@@ -14,10 +8,9 @@ export default function ProductCard({ product }: { product: InventoryProduct }) 
       <div className="store-product-image">
         {product.image ? <img src={product.image} alt="" /> : "Image unavailable"}
       </div>
-      <span>{product.language}</span>
       <h2>{product.name}</h2>
-      <span>{product.type}</span>
-      <strong>{product.price}</strong>
+      <span>{product.language} &middot; {product.type}</span>
+      <strong>{usd.format(product.priceCents / 100)}</strong>
       <span className="store-availability" data-status={product.availability}>
         {product.availability}
       </span>

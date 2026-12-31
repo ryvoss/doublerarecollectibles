@@ -320,21 +320,22 @@ try {
     assert.equal(await evaluate("document.title"), expected + " | Double Rare Collectibles");
   }
   await evaluate("document.querySelector('nav a[href=\"/inventory\"]').click()");
-  await waitFor("document.querySelectorAll('.store-product').length === 10");
+  await waitFor("document.querySelectorAll('.store-product').length === 12");
   await evaluate("window.scrollTo(0, 0)");
   await evaluate("Promise.all([document.fonts.ready, ...Array.from(document.querySelectorAll('.store-product img'), i => i.decode())]).then(() => true)");
-  for (const [width, columns, sidebar] of [
-    [320, 2, false], [375, 2, false], [390, 2, false], [768, 3, false],
-    [1024, 3, true], [1440, 4, true], [1920, 4, true],
+  for (const [width, columns] of [
+    [320, 2], [375, 2], [390, 2], [768, 3],
+    [1024, 4], [1440, 4], [1920, 4],
   ]) {
     await call("Emulation.setDeviceMetricsOverride", {width, height: 920, deviceScaleFactor: 1, mobile: false});
     const metrics = await evaluate('(' + (() => {
       const catalog = document.querySelector('.store-catalog');
       const grid = catalog.querySelector('ul');
+      const categories = catalog.querySelector('.store-categories');
       const cards = [...grid.children];
       const bounds = cards.map(card => card.getBoundingClientRect());
       const boxes = cards.map(card => card.querySelector('.store-product-image').getBoundingClientRect());
-      const aligned = ['h2', 'strong', '.store-availability'].every(selector =>
+      const aligned = ['h2', '.store-product > span', 'strong', '.store-availability'].every(selector =>
         cards.every((card, i) => {
           const first = bounds.findIndex(rect => rect.top === bounds[i].top);
           const top = node => node.querySelector(selector).getBoundingClientRect().top;
@@ -342,19 +343,22 @@ try {
         }));
       return {
         columns: bounds.filter(rect => rect.top === bounds[0].top).length,
-        sidebar: catalog.querySelector('aside').offsetWidth,
-        filters: catalog.querySelector('button').offsetWidth,
         square: boxes.every(box => Math.abs(box.width - box.height) < 1 && box.width > 100),
         contained: [...grid.querySelectorAll('img')].every(img => getComputedStyle(img).objectFit === 'contain'),
         proportions: new Set([...grid.querySelectorAll('img')].map(img => img.naturalWidth / img.naturalHeight)).size,
         missing: [...grid.querySelectorAll('.store-product-image')].filter(el => el.innerText === 'Image unavailable').length,
         aligned,
         overflow: document.documentElement.scrollWidth > innerWidth || [...catalog.querySelectorAll('li, h2, strong, span')].some(el => el.scrollWidth > el.clientWidth + 1),
-        inert: !catalog.querySelector('a, :enabled, [tabindex]'),
+        inert: !grid.querySelector('a, :enabled, [tabindex]'),
+        scrollable: categories.scrollWidth > categories.clientWidth,
+        fullWidth: Math.abs(grid.offsetWidth - catalog.offsetWidth) < 1,
+        controls: catalog.querySelectorAll('input:enabled, select:enabled').length,
+        layoutOrder: [...catalog.children].map(el => el.className),
         count: catalog.querySelector('.store-results > p').innerText,
         longest: Math.max(...cards.map(card => card.querySelector('h2').offsetHeight)),
         clipped: cards.some(card => card.querySelector('h2').scrollHeight > card.querySelector('h2').offsetHeight),
         inFrame: [...grid.querySelectorAll('img')].every(img => img.offsetHeight <= img.parentElement.offsetHeight && img.offsetWidth <= img.parentElement.offsetWidth),
+        headerMatches: Math.abs(grid.getBoundingClientRect().right - document.querySelector('.public-header-inner').getBoundingClientRect().right) < 1,
         alignedWithHeader: Math.abs(
           catalog.getBoundingClientRect().left - document.querySelector('.public-brand').getBoundingClientRect().left
         ) < 1,
@@ -367,21 +371,126 @@ try {
     }).toString() + ')()');
     console.log("Inventory", width, columns, "columns", metrics.image.toFixed(1), "px image", metrics.longest, "px tallest name");
     assert.equal(metrics.columns, columns);
-    assert.equal(metrics.sidebar, sidebar ? 208 : 0);
-    assert.equal(metrics.filters > 0, !sidebar);
+    assert.equal(metrics.controls, 4);
+    assert.deepEqual(metrics.layoutOrder, ['store-search', 'store-categories', 'store-toolbar', 'store-results', 'store-grid']);
+    assert.ok(metrics.fullWidth);
+    if (width <= 390) assert.ok(metrics.scrollable);
     assert.ok(metrics.square && metrics.contained && metrics.aligned && metrics.inert);
     assert.equal(metrics.overflow, false);
     assert.ok(metrics.inFrame && !metrics.clipped);
-    assert.ok(metrics.alignedWithHeader && metrics.resultsAligned);
+    assert.ok(metrics.headerMatches && metrics.alignedWithHeader && metrics.resultsAligned);
     assert.ok(metrics.controlFont.includes("Manrope"));
     assert.equal(metrics.titleWeight, "600");
     assert.ok(metrics.priceSize > 16);
     assert.equal(metrics.proportions, 3);
     assert.equal(metrics.missing, 2);
-    assert.match(metrics.count, /^10 products/);
+    assert.match(metrics.count, /^12 products/);
     assert.ok(metrics.longest > 30);
     assert.equal(await evaluate("requests.length"), 0);
   }
+  const results = "document.querySelector('[role=status]').innerText";
+  const titles = "[...document.querySelectorAll('.store-product h2')].map(node => node.innerText)";
+  const stockOnly = "document.querySelector('.store-toolbar input')";
+  const searchInput = "document.querySelector('.store-search input')";
+  const category = type => "document.querySelector('.store-categories button:nth-child(" + type + ")')";
+  const selectOption = async (name, value) => {
+    await evaluate('(' + ((label, option) => {
+      const field = document.querySelector('.store-toolbar select[aria-label="' + label + '"]');
+      field.value = option;
+      field.dispatchEvent(new Event('change', {bubbles:true}));
+    }).toString() + ')(' + JSON.stringify(name) + ',' + JSON.stringify(value) + ')');
+  };
+  const expectCount = async n => waitFor(results + ".startsWith('" + n + " product')");
+  const initial = await evaluate(titles);
+  const statuses = "[...document.querySelectorAll('.store-availability')].map(el => el.textContent)";
+  assert.deepEqual(await evaluate(statuses + ".slice(-2)"), ["Sold out", "Sold out"]);
+  assert.equal(await evaluate("document.querySelector('.store-grid h2 + span').innerText"), "Japanese " + String.fromCharCode(183) + " Booster box");
+  assert.equal(await evaluate("document.querySelectorAll('.store-availability[data-status=\"Low stock\"]').length"), 3);
+  assert.equal(await evaluate("document.querySelectorAll('.store-categories button[aria-pressed=true]').length"), 1);
+  await evaluate(stockOnly + ".click()");
+  await expectCount(10);
+  assert.equal(await evaluate(statuses + ".includes('Low stock')"), true);
+  assert.equal(await evaluate(statuses + ".includes('Sold out')"), false);
+  await evaluate(stockOnly + ".click()");
+  await expectCount(12);
+  assert.deepEqual(initial.slice(-2), ["Destined Rivals", "Eevee Heroes"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.store-toolbar select:first-child option')].map(o=>o.value)"),
+    ["", "English", "Japanese", "Korean", "Simplified Chinese"]);
+  assert.equal(await evaluate("document.querySelectorAll('.store-categories button').length"), 6);
+  assert.equal(await evaluate("document.querySelector('.store-results button')"), null);
+  await evaluate(searchInput + ".focus()");
+  for (const text of ["  eeVee ", "  CHINESE   pack "]) await call("Input.insertText", {text});
+  await expectCount(1);
+  assert.deepEqual(await evaluate(titles), ["Gem Pack Vol. 2"]);
+  assert.equal(await evaluate("new URLSearchParams(location.search).get('q').trim()"), "eeVee   CHINESE   pack");
+  await evaluate("history.back()");
+  await expectCount(12);
+  await evaluate("history.forward()");
+  await expectCount(1);
+  await key("Tab", 9);
+  await waitFor("document.activeElement.textContent === 'Clear search'");
+  await key("Enter", 13);
+  await expectCount(12);
+  assert.equal(await evaluate("document.activeElement === " + searchInput), true);
+  await key("Tab", 9);
+  await key("Tab", 9);
+  await key("Enter", 13);
+  await expectCount(4);
+  assert.equal(await evaluate(category(2) + ".ariaPressed"), "true");
+  await selectOption("Language", "Korean");
+  await expectCount(1);
+  assert.deepEqual(await evaluate(titles), ["Eevee Heroes"]);
+  await evaluate(stockOnly + ".focus()");
+  await key(" ", 32);
+  await expectCount(0);
+  await waitFor("document.querySelector('.store-no-matches') && !document.querySelector('.store-grid')");
+  assert.equal(await evaluate("document.querySelectorAll('.store-results button').length"), 1);
+  await key(" ", 32);
+  await expectCount(1);
+  await evaluate("document.querySelector('.store-results button').click()");
+  await expectCount(12);
+  assert.equal(await evaluate("location.search"), "");
+  await call("Input.insertText", {text:"  JAPANESE   booster boxes  "});
+  await expectCount(2);
+  assert.deepEqual(await evaluate(titles), ["Scarlet & Violet 151", "Black Bolt"]);
+  await evaluate("document.querySelector('.store-results button').click()");
+  await expectCount(12);
+  await selectOption("Sort products", "price-asc");
+  await waitFor("document.querySelector('.store-product strong').textContent === '$4.25'");
+  const ascending = await evaluate(titles);
+  assert.equal(ascending.at(-1), "Sword & Shield Ultra-Premium Collection: Charizard");
+  assert.ok(ascending.indexOf("Eevee Heroes") < ascending.indexOf("Black Bolt"));
+  await selectOption("Sort products", "price-desc");
+  assert.deepEqual(await evaluate(titles), [...ascending].reverse());
+  await selectOption("Sort products", "name");
+  const names = await evaluate(titles);
+  assert.deepEqual(names, [...initial].sort((a, b) => a.localeCompare(b, "en")));
+  await evaluate(category(4) + ".click()");
+  await selectOption("Language", "Simplified Chinese");
+  await evaluate(stockOnly + ".click()");
+  await evaluate(searchInput + ".focus()");
+  await call("Input.insertText", {text:"Gem"});
+  await expectCount(1);
+  assert.equal(await evaluate("requests.length"), 0);
+  await evaluate("window.ready = false");
+  await call("Page.reload", {ignoreCache:true});
+  await waitFor("window.ready && document.querySelectorAll('.store-product').length === 1");
+  assert.deepEqual(await evaluate(titles), ["Gem Pack Vol. 2"]);
+  assert.equal(await evaluate(searchInput + ".value"), "Gem");
+  assert.equal(await evaluate(stockOnly + ".checked"), true);
+  assert.equal(await evaluate(category(4) + ".ariaPressed"), "true");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.store-toolbar select')].map(item => item.value)"), ["Simplified Chinese", "name"]);
+  await evaluate("document.querySelector('.store-results button').click()");
+  await expectCount(12);
+  assert.equal(await evaluate("location.search"), "?sort=name");
+  assert.deepEqual(await evaluate(titles), names);
+  assert.equal(await evaluate("requests.length"), 0);
+  await evaluate("history.pushState({}, '', '/inventory?language=unknown&type=empty&sort=constructor&stock=0'); dispatchEvent(new PopStateEvent('popstate'))");
+  await waitFor("document.querySelector('.store-toolbar select:last-child').value === 'default'");
+  assert.deepEqual(await evaluate(titles), initial);
+  assert.equal(await evaluate("document.querySelector('.store-results button')"), null);
+  assert.equal(await evaluate("requests.length"), 0);
+  console.log("PASS Inventory search, categories, combined filters, stock, sorting, keyboard, history and refresh");
   console.log("PASS Inventory layout using isolated products and zero API requests");
   await evaluate("document.querySelector('nav a').click()");
   await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
