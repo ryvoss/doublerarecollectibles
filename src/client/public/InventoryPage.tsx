@@ -15,14 +15,25 @@ export default function InventoryPage() {
       ) : (
         <div className="store-catalog">
           <div className="store-toolbar">
-            <input disabled type="search" aria-label="Search products" placeholder="Search products" />
+            <input disabled type="search" aria-label="Search products" placeholder="Search" />
             <button disabled type="button">Filters</button>
-            <select disabled aria-label="Sort products"><option>Sort by</option></select>
+            <select disabled aria-label="Sort products">
+              <option>Sort by</option>
+            </select>
           </div>
           <aside aria-label="Filters">
-            <label>Product type<select disabled><option>All types</option></select></label>
-            <label>Language<select disabled><option>All languages</option></select></label>
-            <label>Availability<select disabled><option>All statuses</option></select></label>
+            <label>
+              Product type
+              <select disabled><option>All types</option></select>
+            </label>
+            <label>
+              Language
+              <select disabled><option>All languages</option></select>
+            </label>
+            <label>
+              Availability
+              <select disabled><option>All statuses</option></select>
+            </label>
           </aside>
           <div className="store-results">
             <p>{products.length} products &middot; Layout preview</p>

@@ -1,5 +1,28 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Inventory layout and product grid | December 30, 2026
+
+The Inventory route keeps the public shell, 72rem content limit, fluid gutters and local Manrope. A compact heading and toolbar lead directly to the count and product list. The development preview pairs a search field and sort selector with a compact Filters button on smaller screens. Wider layouts put product type, language and availability selectors in a left sidebar. All controls are disabled and excluded from keyboard navigation. Cards are plain list items without actions or links.
+
+| Available inventory width | Columns | Filter placement |
+| --- | --- | --- |
+| Below 38rem | 2 | Toolbar |
+| 38rem to below 55rem | 3 | Toolbar |
+| 55rem to below 66rem | 3 | 13rem sidebar |
+| 66rem and above | 4 | 13rem sidebar |
+
+[InventoryPage.css](../src/client/public/InventoryPage.css) uses container queries against the available public content area. [ProductCard.tsx](../src/client/public/ProductCard.tsx) uses a square charcoal image frame with object-fit: contain, followed by language, a semibold product heading, type, price and availability. The six grid tracks are shared across each row with CSS subgrid. Names wrap naturally while prices and status lines stay aligned. Gold and red dots accompany explicit stock text. Missing images keep their square space and display "Image unavailable".
+
+### Preview and production boundary
+
+Open /inventory with npm run dev or npm run dev:test on an isolated machine. The [typed preview fixtures](../src/client/public/inventoryFixtures.ts) contain ten illustrative listings, three neutral inline SVG proportions and two missing images. The count identifies the layout preview. No images come from business storage. The fixture function runs only under Vite DEV with mode development or test. Keep development servers private. No query string, role, admin setting or runtime switch enables the preview in a production build.
+
+Production shows only the Inventory heading and "Inventory listings are not available yet." This state makes no claim about actual stock. No live products, customer requests, stock calculations, search, sorting, filtering, detail interactions or publishing changes are part of this phase. All retired APIs remain closed. Home and Shows retain their existing content.
+
+### Layout verification
+
+The isolated Chrome fixture checks two columns at 320, 375 and 390px, three at 768 and 1024px and four at 1440 and 1920px. The sidebar appears at the tested widths from 1024px onward. Checks include header alignment, disabled controls, square frames, image fit, readable multi-line names, matching price and availability rows, horizontal overflow, API isolation and the existing admin regressions. TEST-mode Vite was checked separately from the built production application. The production page served on loopback showed only the empty state at 375, 768 and 1440px. No fixture records or preview labels were found in the built JavaScript. These are simulated viewports with no business database or approved product photography.
+
 ## Navigation and page framework | December 30, 2026
 
 The approved customer MVP has two goals: browse current inventory and find upcoming shows. This phase establishes the routes and page layout. Live inventory and show records remain deferred.
@@ -7,7 +30,7 @@ The approved customer MVP has two goals: browse current inventory and find upcom
 | Primary link | Path | Current main content |
 | --- | --- | --- |
 | Home | / | Empty |
-| Inventory | /inventory | Inventory heading only |
+| Inventory | /inventory | Layout preview in development and TEST. Availability message in production. |
 | Shows | /shows | Shows heading only |
 
 The original icon and two-line wordmark now form a single Home link. Native links preserve modified clicks and direct addresses. The current primary link has a gold underline and aria-current="page". From 40rem up, the brand and navigation share a single row in the 72rem container. Below that breakpoint, a 44px Menu button expands the same navigation below the brand in document flow. Enter and Space toggle the button, Tab moves through links, and Escape closes the menu and restores button focus. Choosing a destination closes the menu and focuses the named main landmark.

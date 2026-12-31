@@ -220,7 +220,8 @@ try {
     assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
     assert.equal(await evaluate("requests.length"), 0);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
-    assert.equal(await evaluate("document.querySelector('#root .public-site').offsetHeight >= innerHeight"), true);
+    const pageHeight = await evaluate("document.querySelector('#root .public-site').offsetHeight");
+    assert.ok(label === "Inventory" ? pageHeight > height : pageHeight === height);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate("document.querySelector('.public-brand img').decode().then(() => true)");
@@ -320,6 +321,7 @@ try {
   }
   await evaluate("document.querySelector('nav a[href=\"/inventory\"]').click()");
   await waitFor("document.querySelectorAll('.store-product').length === 10");
+  await evaluate("window.scrollTo(0, 0)");
   await evaluate("Promise.all([document.fonts.ready, ...Array.from(document.querySelectorAll('.store-product img'), i => i.decode())]).then(() => true)");
   for (const [width, columns, sidebar] of [
     [320, 2, false], [375, 2, false], [390, 2, false], [768, 3, false],
@@ -351,29 +353,43 @@ try {
         inert: !catalog.querySelector('a, :enabled, [tabindex]'),
         count: catalog.querySelector('.store-results > p').innerText,
         longest: Math.max(...cards.map(card => card.querySelector('h2').offsetHeight)),
+        clipped: cards.some(card => card.querySelector('h2').scrollHeight > card.querySelector('h2').offsetHeight),
+        inFrame: [...grid.querySelectorAll('img')].every(img => img.offsetHeight <= img.parentElement.offsetHeight && img.offsetWidth <= img.parentElement.offsetWidth),
+        alignedWithHeader: Math.abs(
+          catalog.getBoundingClientRect().left - document.querySelector('.public-brand').getBoundingClientRect().left
+        ) < 1,
+        resultsAligned: Math.abs(grid.getBoundingClientRect().left - catalog.querySelector('.store-results > p').getBoundingClientRect().left) < 1,
+        controlFont: getComputedStyle(catalog.querySelector('input')).fontFamily,
+        titleWeight: getComputedStyle(cards[0].querySelector('h2')).fontWeight,
+        priceSize: parseFloat(getComputedStyle(cards[0].querySelector('strong')).fontSize),
         image: boxes[0].width,
-        heights: boxes.map(box => box.height).join(" "),
       };
     }).toString() + ')()');
-    console.log('Inventory fixture', width, metrics);
+    console.log("Inventory", width, columns, "columns", metrics.image.toFixed(1), "px image", metrics.longest, "px tallest name");
     assert.equal(metrics.columns, columns);
     assert.equal(metrics.sidebar, sidebar ? 208 : 0);
     assert.equal(metrics.filters > 0, !sidebar);
     assert.ok(metrics.square && metrics.contained && metrics.aligned && metrics.inert);
     assert.equal(metrics.overflow, false);
+    assert.ok(metrics.inFrame && !metrics.clipped);
+    assert.ok(metrics.alignedWithHeader && metrics.resultsAligned);
+    assert.ok(metrics.controlFont.includes("Manrope"));
+    assert.equal(metrics.titleWeight, "600");
+    assert.ok(metrics.priceSize > 16);
     assert.equal(metrics.proportions, 3);
     assert.equal(metrics.missing, 2);
     assert.match(metrics.count, /^10 products/);
     assert.ok(metrics.longest > 30);
     assert.equal(await evaluate("requests.length"), 0);
   }
-  await call("Emulation.clearDeviceMetricsOverride");
   console.log("PASS Inventory layout using isolated products and zero API requests");
   await evaluate("document.querySelector('nav a').click()");
   await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
   await evaluate("mount('none')");
   await waitFor("!document.querySelector('#root .public-site')");
-  assert.deepEqual(network.filter(url => !url.startsWith('http://127.0.0.1:') || url.includes('/api/')), []);
+  // Packaging placeholders are in-memory SVGs. No image endpoint is allowed.
+  const publicRequests = network.filter(url => !url.startsWith("data:image/svg+xml,"));
+  assert.deepEqual(publicRequests.filter(url => !url.startsWith(publicOrigin + "/") || url.includes("/api/")), []);
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gold')"), "");
   assert.equal(await evaluate("getComputedStyle(document.documentElement).fontSize"), adminRootSize);
   await call("Emulation.clearDeviceMetricsOverride");
