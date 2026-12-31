@@ -1,12 +1,9 @@
+import type { MouseEvent } from "react";
 import { useEffect, useRef } from "react";
 import ProductCard from "./ProductCard";
 import { browseInventory, categoryLabel, sortOptions } from "./inventoryBrowse";
-import { previewProducts } from "./inventoryFixtures";
+import { products } from "./inventoryFixtures";
 import "./InventoryPage.css";
-
-const preview = import.meta.env.DEV
-  && (import.meta.env.MODE === "development" || import.meta.env.MODE === "test");
-const products = preview ? previewProducts() : [];
 
 type InventoryProps = {
   search: string;
@@ -17,7 +14,7 @@ export default function InventoryPage(props: InventoryProps) {
   return (
     <div className="store-inventory">
       <h1>Inventory</h1>
-      {preview && products.length ? (
+      {products.length ? (
         <InventoryBrowser {...props} />
       ) : (
         <p>Inventory listings are not available yet.</p>
@@ -50,6 +47,15 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
     onNavigate(suffix ? "/inventory?" + suffix : "/inventory", replace);
   }
 
+  function openProduct(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const inventoryReturn = "/inventory" + search;
+    history.replaceState({ ...history.state, inventoryScroll: window.scrollY }, "");
+    onNavigate(event.currentTarget.pathname);
+    history.replaceState({ ...history.state, inventoryReturn }, "");
+  }
+
   function clearSearch() {
     change({ q: "" });
     input.current?.focus();
@@ -67,7 +73,7 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
           ref={input}
           type="search"
           aria-label="Search inventory"
-          placeholder="Search by product, set, language or type"
+          placeholder="Search name, set, type, language"
           value={query}
           onBlur={() => { lastEdit.current = null; }}
           onKeyDown={event => {
@@ -122,7 +128,7 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
       </div>
       {matches.length ? (
         <ul className="store-grid">
-          {matches.map(product => <ProductCard key={product.id} product={product} />)}
+          {matches.map(product => <ProductCard key={product.id} product={product} onOpen={openProduct} />)}
         </ul>
       ) : (
         <p className="store-no-matches">No products match your selection. Try a different search or clear the filters.</p>

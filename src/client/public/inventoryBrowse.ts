@@ -1,5 +1,8 @@
 export type InventoryProduct = {
   id: string;
+  slug: string;
+  description?: string;
+  specifications?: Record<string, string>;
   name: string;
   language: string;
   type: string;
@@ -20,6 +23,11 @@ export const sortOptions = {
   name: "Name: A–Z",
 };
 
+// Printed set names may use accents or an ampersand that shoppers omit or spell out.
+function searchable(value: string) {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replaceAll("&", " and ");
+}
+
 export function browseInventory(products: readonly InventoryProduct[], params: URLSearchParams) {
   const categories = [...new Set(products.map(product => product.type))];
   const languages = [...new Set(products.map(product => product.language))].sort();
@@ -29,7 +37,7 @@ export function browseInventory(products: readonly InventoryProduct[], params: U
   const language = languages.includes(requestedLanguage) ? requestedLanguage : "";
   const inStock = params.get("stock") === "1";
   const query = params.get("q") ?? "";
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = searchable(query).split(/\s+/).filter(Boolean);
   const order = params.get("sort") ?? "";
   const sort = Object.hasOwn(sortOptions, order) ? order : "default";
 
@@ -37,7 +45,8 @@ export function browseInventory(products: readonly InventoryProduct[], params: U
     if (category && product.type !== category) return false;
     if (language && product.language !== language) return false;
     if (inStock && product.availability === "Sold out") return false;
-    const text = [product.name, product.language, categoryLabel(product.type), product.set].join(" ").toLowerCase();
+    if (!terms.length) return true;
+    const text = searchable([product.name, product.language, categoryLabel(product.type), product.set].join(" "));
     return terms.every(term => text.includes(term));
   });
 

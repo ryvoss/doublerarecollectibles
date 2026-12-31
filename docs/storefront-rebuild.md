@@ -1,5 +1,50 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Phase 4.6 | Inventory MVP polish | December 31, 2026
+
+The browsing and detail pages remain information-only. The reservation-first direction below is unchanged. A future phase will support reserving existing stock, preordering incoming stock and selecting Show or local pickup. This pass adds no purchasing, reservation, pickup or Show functionality.
+
+### Customer journey fixes
+
+- On a 320px preview the selected language was clipped and the search hint ended mid-phrase. The phone toolbar now keeps language and stock together, followed by full-width sorting, matching keyboard order. The shorter hint retains all four searchable fields. Toolbar controls, category buttons and Clear Filters have a minimum 44px target at default size. The count row reserves the same height before and after Clear Filters appears.
+- [Search](../src/client/public/inventoryBrowse.ts) normalizes accents and treats & and the word "and" alike in both the query and product text. The displayed title and the URL retain the original characters. For example, "Pokémon 151", "Scarlet and Violet 151" and "Scarlet & Violet 151" all find the Japanese 151 box. Multi-term matching, default availability grouping, numeric price sorting and alphabetical sorting retain their existing behavior.
+- [PublicSite](../src/client/public/PublicSite.tsx) restores a card only for a saved list entry. A shopper entering a product by direct URL and pressing Back to Inventory now starts at the top of the list with focus on main. Tab moves to search. A return to a real prior grid retains its query, scroll position and originating link focus.
+- A filtered count of zero still offers Clear Filters. Enter on that action resets the browsing filters, retains the explicit sort and focuses search. An unpublished inventory has no search or filter controls. Unknown detail URLs still provide the missing-product message and a route back.
+
+### Validation
+
+The [synthetic Chrome checks](../scripts/verify-performance-quick-wins.mjs) cover 320, 375, 390, 768, 1024, 1440 and 1920px inventory widths and 320, 375, 768, 1024 and 1440px detail widths. The checks exercise search variants, categories, combined language and stock selection, all sort orders, result counts, keyboard recovery, history traversal, refresh, scrolled return, direct links, broken or absent images and long names. The grid retained its two, three and four columns without page overflow. Shared USD and availability rendering, modified-link behavior and the private admin boundary remain in place.
+
+The local production build was served on loopback with the list, a known fixture URL, an unknown slug and a nested invalid URL. The list showed only its unpublished state and the detail paths returned Product Not Found. No public API request was observed. The built JavaScript contained none of the twelve preview names, slugs or price fields. The admin regression fixture used synthetic responses and no database.
+
+Validation passed for 166 unit/service checks, 38 auth/route checks, TypeScript, production build, scoped lint and git diff --check. The isolated PostgreSQL purchasing suite was skipped. Checks used emulated Chrome viewports and neutral packaging. Physical devices, live inventory and production infrastructure were not exercised.
+
+
+
+## Phase 4.5 | Product details | December 31, 2026
+
+### Reservation-first direction
+
+Double Rare is a reservation-first storefront. Customers will be able to reserve existing inventory or preorder incoming inventory, choose quantities, select an upcoming show from the business calendar for pickup or arrange local pickup, and receive a reservation or preorder confirmation. Traditional online retail checkout, shipping and shopping carts are deferred until much later.
+
+This phase stops at product information. The price and availability share a simple area immediately before optional specifications and description. Future approved actions can follow the availability line without an empty panel today. Current public labels remain In stock, Low stock and Sold out. Coming Soon, Preorder Available and Fully Reserved are future states that require approved inventory rules. No reservation, preorder, fulfillment, payment or Show logic runs here.
+
+### Product links and return behavior
+
+Each grid item is one native link to /inventory/:slug. Slugs are explicit and independent of names, prices, list order and search queries. Modified clicks retain browser behavior. The public shell keeps Inventory active, sets the product title, and moves keyboard focus to Back to Inventory during in-app navigation. The established history fallback handles direct and refreshed paths.
+
+The list entry stores its vertical position in browser history. The product entry remembers only the originating Inventory URL, including its browsing query. Back to Inventory traverses that history entry and restores the card focus, scroll position and URL-driven selection. Browser Back and Forward use the existing popstate handler. A copied link or fresh tab has no originating entry and returns to /inventory. No private session or persistent business record is used.
+
+[ProductPage](../src/client/public/ProductPage.tsx) looks up the same development and isolated TEST array as the grid. It shares image containment, USD price formatting and availability rendering with [ProductCard](../src/client/public/ProductCard.tsx). The neutral square frame precedes the text below 40rem of available space and sits to its left at wider widths. The name wraps without truncation. Only existing set values and provided specifications and descriptions are rendered. Missing or failed images show the same neutral fallback. Unknown paths under /inventory/ show Product Not Found with a return link.
+
+The Vite development-only gate still excludes preview records in production. Even a known preview URL receives the missing-product view there. This is a client-side state within the existing HTML fallback, which responds with HTTP 200. No retired publication, storage or business endpoint was enabled.
+
+### Regression checks
+
+The loopback browser fixture exercises keyboard and image activation, active Inventory navigation, deep links, reload, Back and Forward, return to a scrolled and filtered grid, absent and failed images, optional sections, all three stock states, invalid paths and long titles at 320, 375, 768, 1024 and 1440px. Synthetic packaging and emulated screens are used throughout. No real product images, device hardware or production service is required.
+
+
+
 ## Inventory browsing preview | December 30, 2026
 
 **Production remains unpublished.** The public /inventory page shows its heading and the message "Inventory listings are not available yet." It makes no business or session requests. Query parameters cannot enable the fixture catalog. The layout and browsing controls appear only under the existing Vite DEV check in development or isolated test mode. Use `npm run dev` or `npm run dev:test` on a private machine. No database, private images or API server is needed to preview the page.
@@ -14,7 +59,7 @@
 | 38rem to below 55rem | 3 | 768px |
 | 55rem and up | 4 | 1024, 1440, 1920px |
 
-[ProductCard](../src/client/public/ProductCard.tsx) keeps the square contain frame, neutral packaging stand-ins and missing-image fallback. The five subgrid tracks align the image, wrapping title, combined language and type, off-white USD price and stock text within each row. Green, muted amber and gray dots supplement the written statuses. Cards have no links or actions.
+[ProductCard](../src/client/public/ProductCard.tsx) keeps the square contain frame, neutral packaging stand-ins and missing-image fallback. The five subgrid tracks align the image, wrapping title, combined language and type, off-white USD price and stock text within each row. Green, muted amber and gray dots supplement the written statuses. The Phase 4.5 native card links above supersede the original static presentation.
 
 ### Browsing and history
 
@@ -51,7 +96,7 @@ This historical layout preceded the browsing preview above. The Inventory route 
 
 Open /inventory with npm run dev or npm run dev:test on an isolated machine. The [typed preview fixtures](../src/client/public/inventoryFixtures.ts) contain ten illustrative listings, three neutral inline SVG proportions and two missing images. The count identifies the layout preview. No images come from business storage. The fixture function runs only under Vite DEV with mode development or test. Keep development servers private. No query string, role, admin setting or runtime switch enables the preview in a production build.
 
-Production shows only the Inventory heading and "Inventory listings are not available yet." This state makes no claim about actual stock. No live products, customer requests, stock calculations, search, sorting, filtering, detail interactions or publishing changes are part of this phase. All retired APIs remain closed. Home and Shows retain their existing content.
+Production shows only the Inventory heading and "Inventory listings are not available yet." This state makes no claim about actual stock. No live products, customer requests, stock calculations, search, sorting, filtering, publishing changes are part of this phase. All retired APIs remain closed. Home and Shows retain their existing content.
 
 ### Layout verification
 

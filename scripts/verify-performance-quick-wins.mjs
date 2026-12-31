@@ -111,7 +111,7 @@ window.change = (selector, value) => {
 window.button = (label, scope = document) => [...scope.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label || b.querySelector('strong')?.textContent === label);
 window.click = (label, scope) => { const element = button(label, scope); if (!element) throw Error('Missing button: '+label); element.click(); };
 window.changed = (...resources) => window.dispatchEvent(new CustomEvent('business-data-changed', {detail:resources}));
-if (location.pathname === "/inventory" || location.pathname === "/shows") mount("root");
+if (location.pathname.startsWith("/inventory/") || location.pathname === "/inventory" || location.pathname === "/shows") mount("root");
 window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.DEV': 'true' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
@@ -335,13 +335,15 @@ try {
       const cards = [...grid.children];
       const bounds = cards.map(card => card.getBoundingClientRect());
       const boxes = cards.map(card => card.querySelector('.store-product-image').getBoundingClientRect());
-      const aligned = ['h2', '.store-product > span', 'strong', '.store-availability'].every(selector =>
+      const aligned = ['h2', '.store-product a > span', 'strong', '.store-availability'].every(selector =>
         cards.every((card, i) => {
           const first = bounds.findIndex(rect => rect.top === bounds[i].top);
           const top = node => node.querySelector(selector).getBoundingClientRect().top;
           return Math.abs(top(cards[first]) - top(card)) < 1;
         }));
       return {
+        tabOrder: [...catalog.querySelectorAll('.store-toolbar select, .store-toolbar label')].every((el, i, fields) =>
+          !i || el.offsetTop > fields[i-1].offsetTop || el.offsetLeft > fields[i-1].offsetLeft),
         columns: bounds.filter(rect => rect.top === bounds[0].top).length,
         square: boxes.every(box => Math.abs(box.width - box.height) < 1 && box.width > 100),
         contained: [...grid.querySelectorAll('img')].every(img => getComputedStyle(img).objectFit === 'contain'),
@@ -349,7 +351,7 @@ try {
         missing: [...grid.querySelectorAll('.store-product-image')].filter(el => el.innerText === 'Image unavailable').length,
         aligned,
         overflow: document.documentElement.scrollWidth > innerWidth || [...catalog.querySelectorAll('li, h2, strong, span')].some(el => el.scrollWidth > el.clientWidth + 1),
-        inert: !grid.querySelector('a, :enabled, [tabindex]'),
+        linked: grid.querySelectorAll('li > a[href^="/inventory/"]').length === cards.length && !grid.querySelector('button'),
         scrollable: categories.scrollWidth > categories.clientWidth,
         fullWidth: Math.abs(grid.offsetWidth - catalog.offsetWidth) < 1,
         controls: catalog.querySelectorAll('input:enabled, select:enabled').length,
@@ -371,12 +373,15 @@ try {
     }).toString() + ')()');
     console.log("Inventory", width, columns, "columns", metrics.image.toFixed(1), "px image", metrics.longest, "px tallest name");
     assert.equal(metrics.columns, columns);
+    assert.ok(metrics.tabOrder);
     assert.equal(metrics.controls, 4);
     assert.deepEqual(metrics.layoutOrder, ['store-search', 'store-categories', 'store-toolbar', 'store-results', 'store-grid']);
     assert.ok(metrics.fullWidth);
     if (width <= 390) assert.ok(metrics.scrollable);
-    assert.ok(metrics.square && metrics.contained && metrics.aligned && metrics.inert);
+    assert.ok(metrics.square && metrics.contained && metrics.aligned && metrics.linked);
     assert.equal(metrics.overflow, false);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
+    assert.ok(await evaluate("[...document.querySelectorAll('.store-toolbar select, .store-toolbar label, .store-categories button')].every(el => el.offsetHeight >= 44)"));
     assert.ok(metrics.inFrame && !metrics.clipped);
     assert.ok(metrics.headerMatches && metrics.alignedWithHeader && metrics.resultsAligned);
     assert.ok(metrics.controlFont.includes("Manrope"));
@@ -402,6 +407,14 @@ try {
   };
   const expectCount = async n => waitFor(results + ".startsWith('" + n + " product')");
   const initial = await evaluate(titles);
+  for (const query of ["Pok\u00e9mon 151", "Scarlet and Violet 151", "Scarlet & Violet 151"]) {
+    await evaluate(searchInput + ".focus()");
+    await call("Input.insertText", {text:query});
+    await expectCount(1);
+    assert.deepEqual(await evaluate(titles), ["Scarlet & Violet 151"]);
+    await evaluate("document.querySelector('.store-search button').click()");
+    await expectCount(12);
+  }
   const statuses = "[...document.querySelectorAll('.store-availability')].map(el => el.textContent)";
   assert.deepEqual(await evaluate(statuses + ".slice(-2)"), ["Sold out", "Sold out"]);
   assert.equal(await evaluate("document.querySelector('.store-grid h2 + span').innerText"), "Japanese " + String.fromCharCode(183) + " Booster box");
@@ -445,9 +458,14 @@ try {
   await expectCount(0);
   await waitFor("document.querySelector('.store-no-matches') && !document.querySelector('.store-grid')");
   assert.equal(await evaluate("document.querySelectorAll('.store-results button').length"), 1);
-  await key(" ", 32);
-  await expectCount(1);
-  await evaluate("document.querySelector('.store-results button').click()");
+  const clearFilters = "document.querySelector('.store-results button')";
+  assert.equal(await evaluate(clearFilters + ".offsetHeight >= 44"), true);
+  await key("Tab", 9);
+  assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), "Sort products");
+  await key("Tab", 9);
+  await waitFor("document.activeElement === " + clearFilters);
+  await key("Enter", 13);
+  await waitFor("document.activeElement === " + searchInput);
   await expectCount(12);
   assert.equal(await evaluate("location.search"), "");
   await call("Input.insertText", {text:"  JAPANESE   booster boxes  "});
@@ -492,6 +510,102 @@ try {
   assert.equal(await evaluate("requests.length"), 0);
   console.log("PASS Inventory search, categories, combined filters, stock, sorting, keyboard, history and refresh");
   console.log("PASS Inventory layout using isolated products and zero API requests");
+  await evaluate("document.querySelector('nav a').click()");
+  await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+  await call("Emulation.setDeviceMetricsOverride", {width:375, height:680, deviceScaleFactor:1, mobile:false});
+  await evaluate("history.replaceState({}, '', '/inventory?q=collection&type=Collection+box&language=English&stock=1&sort=price-asc'); dispatchEvent(new PopStateEvent('popstate'))");
+  await expectCount(3);
+  const listing = await evaluate("location.href");
+  const link = "document.querySelector('.store-product:last-child a')";
+  await evaluate(link + ".focus()");
+  await evaluate("scrollTo(0, document.documentElement.scrollHeight)");
+  await pause(100);
+  const position = await evaluate("scrollY");
+  assert.ok(position > 100);
+  const detail = await evaluate(link + ".href");
+  const listingPrice = await evaluate("document.querySelector('.store-product:last-child strong').innerText");
+  await key("Enter", 13);
+  await waitFor("document.querySelector('.store-detail article') && scrollY === 0");
+  assert.equal(await evaluate("location.href"), detail);
+  await waitFor("document.activeElement.matches('.store-back')");
+  assert.equal(await evaluate("document.querySelector('article h1').innerText"), "Sword & Shield Ultra-Premium Collection: Charizard");
+  assert.equal(await evaluate(active), "Inventory");
+  assert.equal(await evaluate("document.querySelector('.store-detail strong').innerText"), listingPrice);
+  assert.equal(await evaluate("document.querySelector('.store-detail .store-availability').innerText"), "In stock");
+  assert.equal(await evaluate("document.querySelectorAll('.store-detail section').length"), 1);
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height:680, deviceScaleFactor:1, mobile:false});
+    const layout = await evaluate('(' + (() => {
+      const img = document.querySelector('article img');
+      const heading = document.querySelector('article h1');
+      const frame = img.parentElement.getBoundingClientRect();
+      const text = heading.getBoundingClientRect();
+      return {
+        stacked: frame.bottom <= text.top,
+        side: frame.right < text.left,
+        overflow: document.documentElement.scrollWidth > innerWidth || heading.scrollHeight > heading.clientHeight,
+        fit: getComputedStyle(img).objectFit,
+        square: Math.abs(frame.width - frame.height) < 1,
+      };
+    }).toString() + ')()');
+    assert.equal(layout.stacked, width < 768);
+    assert.equal(layout.side, width >= 768);
+    assert.ok(layout.square && !layout.overflow && layout.fit === 'contain');
+  }
+  await call("Emulation.setDeviceMetricsOverride", {width:375, height:680, deviceScaleFactor:1, mobile:false});
+  const restored = async () => {
+    await waitFor("document.querySelectorAll('.store-product').length === 3 && Math.abs(scrollY - " + position + ") < 2");
+    assert.equal(await evaluate("location.href"), listing);
+    assert.equal(await evaluate("document.activeElement.href"), detail);
+    assert.equal(await evaluate(link + ".href"), detail);
+  };
+  await evaluate("history.back()");
+  await restored();
+  await evaluate("history.forward()");
+  await waitFor("document.querySelector('.store-detail article')");
+  await evaluate("window.ready = false");
+  await call("Page.reload", {ignoreCache:true});
+  await waitFor("window.ready && document.querySelector('.store-detail article')");
+  await evaluate("document.querySelector('.store-back').click()");
+  await restored();
+  await evaluate("document.querySelector('.store-product img').click()");
+  await waitFor("document.querySelector('.store-detail article')");
+  assert.equal(await evaluate("requests.length"), 0);
+  for (const slug of ["destined-rivals", "gem-pack-vol-2", "missing-product", "invalid/extra"]) {
+    await evaluate("window.ready = false");
+    await call("Page.navigate", {url: publicOrigin + "/inventory/" + slug});
+    await waitFor("window.ready && document.querySelector('.store-detail h1')");
+    assert.equal(await evaluate("document.querySelector('.store-back').pathname"), "/inventory");
+    assert.equal(await evaluate("document.querySelector('.store-back').search"), "");
+    if (slug === "destined-rivals") {
+      assert.equal(await evaluate("document.querySelector('.store-product-image').innerText"), "Image unavailable");
+      assert.equal(await evaluate("document.querySelector('.store-availability').innerText"), "Sold out");
+      assert.equal(await evaluate("document.querySelectorAll('article section').length"), 0);
+    } else if (slug === "gem-pack-vol-2") {
+      assert.equal(await evaluate("document.querySelectorAll('article dt').length"), 2);
+      assert.equal(await evaluate("document.querySelector('.store-availability').innerText"), "Low stock");
+      await evaluate("document.querySelector('article img').dispatchEvent(new Event('error'))");
+      await waitFor("document.querySelector('.store-product-image').innerText === 'Image unavailable'");
+    } else {
+      assert.equal(await evaluate("document.querySelector('main h1').innerText"), "Product Not Found");
+      assert.equal(await evaluate("document.querySelector('article')"), null);
+    }
+    assert.equal(await evaluate("requests.length"), 0);
+  }
+  await evaluate("document.querySelector('.store-back').click()");
+  await expectCount(12);
+  await evaluate("window.ready = false");
+  await call("Page.navigate", {url:publicOrigin + "/inventory/white-flare"});
+  await waitFor("window.ready && document.querySelector('.store-back')");
+  await evaluate("document.querySelector('.store-back').focus()");
+  await key("Enter", 13);
+  await expectCount(12);
+  await waitFor("document.activeElement.matches('main')");
+  assert.equal(await evaluate("scrollY"), 0);
+  await key("Tab", 9);
+  assert.equal(await evaluate("document.activeElement === " + searchInput), true);
+  assert.equal(await evaluate("requests.length"), 0);
+  console.log("PASS product links, history, scroll restoration, responsive details and missing products");
   await evaluate("document.querySelector('nav a').click()");
   await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
   await evaluate("mount('none')");

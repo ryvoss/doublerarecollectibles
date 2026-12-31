@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import HomePage from "./HomePage";
 import InventoryPage from "./InventoryPage";
+import ProductPage from "./ProductPage";
+import { products } from "./inventoryFixtures";
 import ShowsPage from "./ShowsPage";
 import "./PublicSite.css";
 
@@ -18,18 +20,28 @@ type PublicSiteProps = {
 };
 
 export default function PublicSite({ pathname, search, onNavigate }: PublicSiteProps) {
-  const page = pages.find(item => item.path === pathname) ?? pages[0]!;
+  const detail = pathname.startsWith("/inventory/");
+  const product = detail ? products.find(item => pathname === "/inventory/" + item.slug) : undefined;
+  const page = pages.find(item => item.path === (detail ? "/inventory" : pathname)) ?? pages[0]!;
+  const label = detail ? product?.name ?? "Product Not Found" : page.label;
   const Page = page.component;
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
 
   useEffect(() => {
-    document.title = page.path === "/" ? "Double Rare Collectibles" : page.label + " | Double Rare Collectibles";
+    document.title = page.path === "/" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles";
     if (previousPath.current !== pathname) {
+      const previous = previousPath.current;
       previousPath.current = pathname;
-      main.current?.focus();
+      // A direct detail link has no saved grid. Focusing its card can strand keyboard users below the fold.
+      const returning = pathname === "/inventory" && previous.startsWith("/inventory/")
+        && typeof history.state?.inventoryScroll === "number";
+      const card = returning ? document.getElementById("product-" + previous.slice("/inventory/".length)) : null;
+      const back = detail ? main.current?.querySelector<HTMLAnchorElement>(".store-back") : null;
+      (card ?? back ?? main.current)?.focus({ preventScroll: true });
+      window.scrollTo(0, pathname === "/inventory" ? history.state?.inventoryScroll ?? 0 : 0);
     }
-  }, [page, pathname]);
+  }, [detail, label, page, pathname]);
 
   function navigate(path: string) {
     if (path === pathname) main.current?.focus();
@@ -39,8 +51,12 @@ export default function PublicSite({ pathname, search, onNavigate }: PublicSiteP
   return (
     <div className="public-site">
       <PublicHeader key={pathname} page={page} onNavigate={navigate} />
-      <main ref={main} tabIndex={-1} aria-label={page.label}>
-        <Page search={search} onNavigate={onNavigate} />
+      <main ref={main} tabIndex={-1} aria-label={label}>
+        {detail ? (
+          <ProductPage key={pathname} product={product} onNavigate={onNavigate} />
+        ) : (
+          <Page search={search} onNavigate={onNavigate} />
+        )}
       </main>
     </div>
   );
