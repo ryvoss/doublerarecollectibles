@@ -1,8 +1,6 @@
 import type { StorefrontShow } from "./showSchedule";
 
-// Relative dates keep this private preview usable across month and year boundaries.
-// IDs describe occurrences and do not depend on the displayed dates or array order.
-function previewShows(today: string): StorefrontShow[] {
+export function previewShows(today: string): StorefrontShow[] {
   const anchor = new Date(today);
   const day = (offset: number) => new Date(Date.UTC(
     anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate() + offset,
@@ -60,8 +58,3 @@ function previewShows(today: string): StorefrontShow[] {
     },
   ];
 }
-
-export const showsForPreview = import.meta.env.DEV
-  && (import.meta.env.MODE === "development" || import.meta.env.MODE === "test")
-  ? previewShows
-  : undefined;

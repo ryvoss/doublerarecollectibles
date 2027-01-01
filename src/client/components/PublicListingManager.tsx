@@ -1,3 +1,4 @@
+import { effectivePublicPrice, listingEligibility, listingIssues } from "../../shared/publicInventory";
 import { setConfirmedAdminData } from "../queries/queryClient";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminQuery } from "../queries/adminQueries";
@@ -13,9 +14,15 @@ import ProductImageManager from "./ProductImageManager";
 import ProductImage from "./ProductImage";
 import BulkProductImageUpload from "./BulkProductImageUpload";
 
-type ListingFilter = "ALL" | "PUBLIC" | "HIDDEN" | "FEATURED";
+type ListingFilter = "ALL" | "PUBLIC" | "HIDDEN" | "FEATURED" | "REVIEW";
 
 type ListingDraft = {
+  assignSlug: boolean;
+  publicType: string;
+  publicLanguage: string;
+  showWhenSoldOut: boolean;
+  approvedImageUrl: string | null;
+  useExpectedPriceFallback: boolean;
   displayName: string;
   shortDescription: string;
   publicPrice: string;
@@ -25,6 +32,7 @@ type ListingDraft = {
 };
 
 const filters: Array<{ value: ListingFilter; label: string }> = [
+  { value: "REVIEW", label: "Needs review" },
   { value: "ALL", label: "All Sellable" },
   { value: "PUBLIC", label: "Public" },
   { value: "HIDDEN", label: "Hidden" },
@@ -52,6 +60,12 @@ function draftsFrom(items: AdminPublicListingItem[]) {
     items.map((item) => [
       item.id,
       {
+        assignSlug: false,
+        publicType: item.publicType ?? "",
+        publicLanguage: item.publicLanguage ?? "",
+        showWhenSoldOut: Boolean(item.showWhenSoldOut),
+        approvedImageUrl: item.publicImageApproved ? item.imageUrl : null,
+        useExpectedPriceFallback: item.useExpectedPriceFallback !== false,
         displayName: item.displayName ?? "",
         shortDescription: item.shortDescription ?? "",
         publicPrice: item.publicPrice === null ? "" : String(item.publicPrice),
@@ -71,6 +85,23 @@ function publicPriceFrom(value: string) {
   return value.trim() === "" ? null : Number(value);
 }
 
+function draftListing(item: AdminPublicListingItem, draft: ListingDraft) {
+  return { ...item, ...draft, active: true, sellable: true, publicPrice: publicPriceFrom(draft.publicPrice) };
+}
+
+function readiness(item: AdminPublicListingItem, draft: ListingDraft) {
+  const state = draftListing(item, draft);
+  const issues = listingIssues(state);
+  if (issues.length) return issues.join(" / ");
+  if (!draft.publicVisible) return "Ready to publish";
+  if (!item.publicSlug) {
+    return draft.assignSlug || !item.publicVisible ? "URL assigned on save" : "Review listing and save for URL";
+  }
+  if (!listingEligibility(state).eligible) return item.stockStatus === "COMING_SOON" ? "Waiting for receipt" : "Hidden while sold out";
+  if (item.imageUrl && draft.approvedImageUrl !== item.imageUrl) return "Ready with placeholder / image pending";
+  return "Ready for storefront";
+}
+
 export default function PublicListingManager({
   onClose,
 }: {
@@ -79,7 +110,7 @@ export default function PublicListingManager({
   const client = useQueryClient();
   const listing = adminQuery.listings();
   const query = useQuery(listing);
-  const items = query.data ?? [];
+  const items = useMemo(() => query.data ?? [], [query.data]);
   const baseline = useMemo(() => draftsFrom(items), [items]);
   const [overrides, setDrafts] = useState<Record<number, Partial<ListingDraft>>>({});
   const drafts = useMemo(() => Object.fromEntries(Object.entries(baseline).map(([id, item]) =>
@@ -108,6 +139,12 @@ export default function PublicListingManager({
         (draft.shortDescription.trim() || null) !== item.shortDescription ||
         draft.publicVisible !== item.publicVisible ||
         draft.featured !== item.featured ||
+        (draft.assignSlug && draft.publicVisible && !item.publicSlug) ||
+        draft.publicType.trim() !== baseline[item.id].publicType ||
+        draft.publicLanguage.trim() !== baseline[item.id].publicLanguage ||
+        draft.showWhenSoldOut !== baseline[item.id].showWhenSoldOut ||
+        draft.approvedImageUrl !== baseline[item.id].approvedImageUrl ||
+        draft.useExpectedPriceFallback !== baseline[item.id].useExpectedPriceFallback ||
         draftPrice !== item.publicPrice ||
         publicPriceFrom(draft.compareAtPrice) !== item.compareAtPrice
       ) {
@@ -116,7 +153,7 @@ export default function PublicListingManager({
     }
 
     return dirty;
-  }, [drafts, items]);
+  }, [baseline, drafts, items]);
 
   const visibleItems = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -128,6 +165,10 @@ export default function PublicListingManager({
         return false;
       }
 
+      // Keep a row in the review queue while its corrections are still unsaved.
+      if (filter === "REVIEW") return Boolean(listingIssues(item).length ||
+        item.useExpectedPriceFallback === false || (item.publicVisible && !item.publicSlug) ||
+        (item.imageUrl && !item.publicImageApproved));
       if (filter === "PUBLIC") return draft.publicVisible;
       if (filter === "HIDDEN") return !draft.publicVisible;
       if (filter === "FEATURED") return draft.featured;
@@ -155,13 +196,14 @@ export default function PublicListingManager({
   function updatePublicPrice(item: AdminPublicListingItem, value: string) {
     const draft = drafts[item.id];
     const nextPrice = publicPriceFrom(value);
-    const previousDisplayPrice = item.publicPrice ?? fallbackPrice(item);
+    const previousDisplayPrice = effectivePublicPrice(item);
     const currentCompareAt = publicPriceFrom(draft.compareAtPrice);
     const suggestedCompareAt = nextPrice === null || !isValidPublicMoney(nextPrice)
       ? currentCompareAt
       : suggestedCompareAtPrice(previousDisplayPrice, nextPrice, currentCompareAt);
     updateDraft(item.id, {
       publicPrice: value,
+      ...(value === "" && item.publicPrice !== null ? { useExpectedPriceFallback: true } : {}),
       ...(suggestedCompareAt !== currentCompareAt && suggestedCompareAt !== null
         ? { compareAtPrice: suggestedCompareAt.toFixed(2) }
         : {}),
@@ -234,6 +276,7 @@ export default function PublicListingManager({
     for (const item of items) {
       if (!dirtyIds.has(item.id)) continue;
       const draft = drafts[item.id];
+      const original = baseline[item.id];
       const publicPrice = publicPriceFrom(draft.publicPrice);
       const compareAtPrice = publicPriceFrom(draft.compareAtPrice);
 
@@ -263,14 +306,29 @@ export default function PublicListingManager({
         return;
       }
 
+      const issues = listingIssues(draftListing(item, draft));
+      if ((draft.publicVisible || draft.featured) && issues.length) {
+        setError(item.internalName + ": " + issues.join(". ") + ".");
+        return;
+      }
+      if (draft.approvedImageUrl && draft.approvedImageUrl !== item.imageUrl) {
+        setError("Review the replacement image for " + item.internalName + ".");
+        return;
+      }
       updates.push({
         id: item.id,
-        displayName: draft.displayName.trim() || null,
-        shortDescription: draft.shortDescription.trim() || null,
-        publicPrice,
-        compareAtPrice,
-        publicVisible: draft.publicVisible,
-        featured: draft.featured,
+        ...(draft.publicType.trim() !== original.publicType ? { publicType: draft.publicType.trim() || null } : {}),
+        ...(draft.publicLanguage.trim() !== original.publicLanguage ? { publicLanguage: draft.publicLanguage.trim() || null } : {}),
+        ...(draft.showWhenSoldOut !== original.showWhenSoldOut ? { showWhenSoldOut: draft.showWhenSoldOut } : {}),
+        ...(draft.useExpectedPriceFallback && item.useExpectedPriceFallback === false ? { useExpectedPriceFallback: true } : {}),
+        ...(draft.approvedImageUrl !== original.approvedImageUrl ? { approvedImageUrl: draft.approvedImageUrl } : {}),
+        ...(draft.displayName.trim() !== (item.displayName ?? "") || draft.assignSlug
+          ? { displayName: draft.displayName.trim() || null } : {}),
+        ...(draft.shortDescription.trim() !== (item.shortDescription ?? "") ? { shortDescription: draft.shortDescription.trim() || null } : {}),
+        ...(publicPrice !== item.publicPrice ? { publicPrice } : {}),
+        ...(compareAtPrice !== item.compareAtPrice ? { compareAtPrice } : {}),
+        ...(draft.publicVisible !== item.publicVisible ? { publicVisible: draft.publicVisible } : {}),
+        ...(draft.featured !== item.featured ? { featured: draft.featured } : {}),
       });
     }
 
@@ -301,7 +359,10 @@ export default function PublicListingManager({
 
       setConfirmedAdminData(client, listing.queryKey, current => current?.map(item => {
         const update = sent.get(item.id);
-        return update ? { ...item, ...update } : item;
+        return update ? { ...item, ...update,
+          publicImageApproved: update.approvedImageUrl === undefined ? item.publicImageApproved :
+            Boolean(item.imageUrl && update.approvedImageUrl === item.imageUrl),
+        } : item;
       }));
       setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id, draft]) =>
         !submitted.has(Number(id)) || draft !== overrides[Number(id)]
@@ -336,11 +397,11 @@ export default function PublicListingManager({
           <div>
             <span>Customer site merchandising</span>
             <h2 id="public-listing-title">Manage Public Listings</h2>
-            <p>Update visibility, featured products, customer prices, and recent price drops.</p>
+            <p>Review customer details and pricing. Clear an override to follow Expected Sale Price. Images require separate approval.</p>
           </div>
           <div className="public-listing-header__summary">
-            <span><strong>{items.filter((item) => drafts[item.id]?.publicVisible).length}</strong> public</span>
-            <span><strong>{items.filter((item) => drafts[item.id]?.featured).length}</strong> featured</span>
+            <span><strong>{items.filter(item => listingEligibility(draftListing(item, drafts[item.id])).eligible).length}</strong> eligible</span>
+            <span><strong>{items.filter(item => listingEligibility(draftListing(item, drafts[item.id])).featured).length}</strong> featured</span>
             <button type="button" className="secondary-button public-listing-bulk-upload" onClick={() => setBulkImagesOpen(true)}>Bulk Upload Images</button>
           </div>
           <button type="button" aria-label="Close public listing manager" onClick={requestClose}>
@@ -384,7 +445,7 @@ export default function PublicListingManager({
           <span>{selectedIds.size} selected</span>
           <div>
             <button type="button" disabled={selectedIds.size === 0} onClick={() => applyBulk({ publicVisible: true })}>Make Public</button>
-            <button type="button" disabled={selectedIds.size === 0} onClick={() => applyBulk({ publicVisible: false })}>Hide</button>
+            <button type="button" disabled={selectedIds.size === 0} onClick={() => applyBulk({ publicVisible: false, featured: false })}>Hide</button>
             <button type="button" disabled={selectedIds.size === 0} onClick={() => applyBulk({ featured: true })}>Feature</button>
             <button type="button" disabled={selectedIds.size === 0} onClick={() => applyBulk({ featured: false })}>Unfeature</button>
           </div>
@@ -400,12 +461,12 @@ export default function PublicListingManager({
         )}
 
         {previewItem && drafts[previewItem.id] && <aside className="public-listing-preview" aria-label={`Customer preview for ${previewItem.internalName}`}>
-          <ProductImage className="public-listing-preview__image" variant="admin-preview" src={previewItem.imageUrl} alt="" />
+          <ProductImage className="public-listing-preview__image" variant="admin-preview" src={drafts[previewItem.id].approvedImageUrl === previewItem.imageUrl ? previewItem.imageUrl : null} alt="" />
           <div>
             <span>{previewItem.recentPriceDrop ? "Recent Price Drop" : stockLabels[previewItem.stockStatus]}</span>
-            <h3>{drafts[previewItem.id].displayName.trim() || previewItem.internalName}</h3>
+            <h3>{drafts[previewItem.id].displayName.trim() || "Customer name required"}</h3>
             {drafts[previewItem.id].shortDescription.trim() && <p>{drafts[previewItem.id].shortDescription.trim()}</p>}
-            <strong>{money(publicPriceFrom(drafts[previewItem.id].publicPrice) ?? fallbackPrice(previewItem))}</strong>
+            <strong>{money(effectivePublicPrice(draftListing(previewItem, drafts[previewItem.id])))}</strong>
             {publicPriceFrom(drafts[previewItem.id].compareAtPrice) !== null && <del>{money(publicPriceFrom(drafts[previewItem.id].compareAtPrice))}</del>}
           </div>
           <button type="button" aria-label="Close customer preview" onClick={() => setPreviewId(null)}>&times;</button>
@@ -461,9 +522,9 @@ export default function PublicListingManager({
                       productName={draft.displayName.trim() || item.internalName}
                       imageUrl={item.imageUrl}
                       onImageChange={(imageUrl) => {
-
+                        updateDraft(item.id, { approvedImageUrl: null });
                         setConfirmedAdminData(client, listing.queryKey, current => current?.map(candidate =>
-                          candidate.id === item.id ? { ...candidate, imageUrl } : candidate
+                          candidate.id === item.id ? { ...candidate, imageUrl, publicImageApproved: false } : candidate
                         ));
                         void client.invalidateQueries({ queryKey: adminQuery.products().queryKey, exact: true });
                         setSuccess(imageUrl ? "Product image saved." : "Product image removed.");
@@ -479,10 +540,21 @@ export default function PublicListingManager({
                         placeholder={item.internalName}
                       />
                       <small>Internal: {item.internalName}</small>
+                      {item.useExpectedPriceFallback === false && item.publicPrice !== null &&
+                        <strong className="listing-readiness">Review existing override before clearing</strong>}
+                      {!draft.displayName && <button type="button" className="public-listing-preview-button"
+                        onClick={() => updateDraft(item.id, { displayName: item.internalName.slice(0, 160) })}>Use product name</button>}
+                      <small>{item.publicSlug ? "/inventory/" + item.publicSlug : "URL assigned on publication"}</small>
+                      {draft.publicVisible && !item.publicSlug && !draft.assignSlug && !listingIssues(draftListing(item, draft)).length && (
+                        <button type="button" className="public-listing-preview-button"
+                          onClick={() => updateDraft(item.id, { assignSlug: true })}>Confirm listing for URL</button>
+                      )}
+                      <strong className="listing-readiness">{readiness(item, draft)}</strong>
                       {dirtyIds.has(item.id) && <span>Unsaved</span>}
                       <button type="button" className="public-listing-preview-button" onClick={() => setPreviewId(item.id)}>Preview</button>
                     </div>
-                    <label className="public-listing-description">
+                    <div className="public-listing-description">
+                      <label>
                       <input
                         type="text"
                         maxLength={240}
@@ -491,8 +563,26 @@ export default function PublicListingManager({
                         aria-label={`Short description for ${item.internalName}`}
                         placeholder="Add a short customer description"
                       />
-                      <small>{draft.shortDescription.length}/240</small>
-                    </label>
+                        <small>{draft.shortDescription.length}/240</small>
+                      </label>
+                      <div className="listing-metadata">
+                        <input aria-label={`Public type for ${item.internalName}`} placeholder="Product type" maxLength={80}
+                          value={draft.publicType} onChange={e => updateDraft(item.id, { publicType: e.target.value })} />
+                        <input aria-label={`Language for ${item.internalName}`} placeholder="Language" maxLength={60}
+                          value={draft.publicLanguage} onChange={e => updateDraft(item.id, { publicLanguage: e.target.value })} />
+                      </div>
+                      <label><input type="checkbox" checked={draft.showWhenSoldOut}
+                        onChange={e => updateDraft(item.id, { showWhenSoldOut: e.target.checked })} /> Show when sold out</label>
+                      {item.imageUrl ? (
+                        <label><input type="checkbox" checked={draft.approvedImageUrl === item.imageUrl}
+                          onChange={e => updateDraft(item.id, { approvedImageUrl: e.target.checked ? item.imageUrl : null })} /> Approve current image</label>
+                      ) : <small>Placeholder image</small>}
+                      {!draft.useExpectedPriceFallback && !draft.publicPrice && (
+                        <button type="button" onClick={() => updateDraft(item.id, { useExpectedPriceFallback: true })}>
+                          Use Expected Sale Price
+                        </button>
+                      )}
+                    </div>
                     <span className={`public-listing-stock is-${item.stockStatus.toLowerCase()}`}>
                       {stockLabels[item.stockStatus]}
                     </span>
@@ -510,14 +600,11 @@ export default function PublicListingManager({
                         value={draft.publicPrice}
                         onChange={(event) => updatePublicPrice(item, event.target.value)}
                         aria-label={`Public price for ${item.internalName}`}
-                        placeholder={fallbackPrice(item)?.toFixed(2) ?? "Not set"}
+                        placeholder={fallbackPrice(draftListing(item, draft))?.toFixed(2) ?? "Not set"}
                       />
                       <small>
-                        {draft.publicPrice.trim() === ""
-                          ? fallbackPrice(item) === null
-                            ? "No fallback price"
-                            : `Uses ${money(item.expectedSalePrice)}`
-                          : "Overrides expected price"}
+                        {money(effectivePublicPrice(draftListing(item, draft)))} &middot; {draft.publicPrice.trim()
+                          ? "Override" : draft.useExpectedPriceFallback ? "Expected" : "Default disabled"}
                       </small>
                     </label>
                     <label className="public-listing-price public-listing-price--compare">
@@ -548,8 +635,9 @@ export default function PublicListingManager({
                     <label className="public-listing-switch">
                       <input
                         type="checkbox"
+                        aria-label={`Publish ${item.internalName}`}
                         checked={draft.publicVisible}
-                        onChange={(event) => updateDraft(item.id, { publicVisible: event.target.checked })}
+                        onChange={(event) => updateDraft(item.id, { publicVisible: event.target.checked, ...(!event.target.checked ? { featured: false } : {}) })}
                       />
                       <span aria-hidden="true" />
                       <small>{draft.publicVisible ? "Public" : "Hidden"}</small>
@@ -557,6 +645,7 @@ export default function PublicListingManager({
                     <label className="public-listing-switch">
                       <input
                         type="checkbox"
+                        aria-label={`Feature ${item.internalName}`}
                         checked={draft.featured}
                         onChange={(event) => updateDraft(item.id, { featured: event.target.checked })}
                       />

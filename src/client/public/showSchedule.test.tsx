@@ -54,7 +54,8 @@ test("The occurrence retains local calendar endpoints and stops at the end of th
   assert.equal(eventDates({ ...show, end: show.start }).last, null);
 });
 
-test("Only approved absolute HTTPS sites without credentials are eligible for external links", () => {
+test("HTTPS event links support live organizer domains and reject credentials and local destinations", () => {
+  assert.equal(eventWebsite("https://cards.example.com/weekend"), "https://cards.example.com/weekend");
   assert.equal(eventWebsite("https://example.org/show?visit=2"), "https://example.org/show?visit=2");
   for (const url of [undefined, "", "/shows", "//example.org", "javascript:alert(1)", "http://example.org",
     "https://example.org.evil.test", "https://user:secret@example.org", "https://example.org:444",
@@ -72,4 +73,10 @@ test("Directions require a complete location and encode the address as one map q
   assert.equal(map.searchParams.get("api"), "1");
   assert.equal(map.searchParams.get("query"), "15 Main St #4 & West, Madison, WI 53703");
   assert.equal(map.hash, "");
+});
+
+test("Published addresses stay in one directions query", () => {
+  const address = "12 Main St #17 & West, Madison, WI 53703";
+  const link = venueDirections({ id: "visit-1", slug: "visit-1", name: "Weekend", start: "2027-02-01", address });
+  assert.equal(new URL(link!).searchParams.get("query"), address);
 });

@@ -1,7 +1,6 @@
 import {
   EMPTY_PUBLIC_SITE_ASSETS,
   PUBLIC_SITE_DEFAULTS,
-  upcomingPublicShows,
   type PublicSiteConfiguration,
   type PublicSiteSettings,
   type SiteAssetType,
@@ -11,29 +10,19 @@ import { productImageStorage } from "./productImageStorage";
 import { toPublicSiteSettings } from "./publicContracts";
 
 export async function getPublicSiteConfiguration(): Promise<PublicSiteConfiguration> {
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
+  const today = new Date(new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Chicago" }).format(new Date()));
   const [settingsRecord, assetRecords, nextShowVisits] = await Promise.all([
     prisma.siteSettings.findUnique({ where: { id: 1 } }),
     prisma.siteAsset.findMany({ select: { type: true, imageKey: true } }),
     prisma.showVisit.findMany({
       where: {
-        visitDate: { gte: today },
-        status: { in: ["PLANNED", "ACTIVE"] },
-        show: { publicVisible: true },
+        OR: [{ visitDate: { gte: today } }, { endDate: { gte: today } }],
+        publicVisible: true,
       },
       orderBy: [{ visitDate: "asc" }, { id: "asc" }],
       select: {
         visitDate: true,
-        show: {
-          select: {
-            name: true,
-            venue: true,
-            location: true,
-            boothInfo: true,
-            publicNote: true,
-          },
-        },
+        publicName: true, venue: true, address: true, boothInfo: true, publicNote: true,
       },
     }),
   ]);
@@ -47,14 +36,14 @@ export async function getPublicSiteConfiguration(): Promise<PublicSiteConfigurat
       assetRecords.find((asset) => asset.type === type)?.imageKey ?? null,
     );
 
-  const upcomingShows = upcomingPublicShows(nextShowVisits.map((visit) => ({
-    name: visit.show.name,
+  const upcomingShows = nextShowVisits.map((visit) => ({
+    name: visit.publicName ?? "",
     date: visit.visitDate.toISOString(),
-    venue: visit.show.venue,
-    location: visit.show.location,
-    boothInfo: visit.show.boothInfo,
-    note: visit.show.publicNote,
-  })));
+    venue: visit.venue,
+    location: visit.address,
+    boothInfo: visit.boothInfo,
+    note: visit.publicNote,
+  }));
 
   return {
     settings,

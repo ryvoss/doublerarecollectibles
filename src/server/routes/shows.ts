@@ -1,3 +1,4 @@
+import { parsePublication, visitDefaults } from "../../shared/showPublication";
 import { developmentErrorDetails, logServerError } from "../security/logging";
 import { Router } from "express";
 import type { Prisma } from "../../generated/prisma/client";
@@ -281,6 +282,22 @@ router.patch("/:showId", async (req, res) => {
   }
 });
 
+// Only publication metadata can change after the operational visit is locked.
+router.patch("/visits/:visitId/customer-details", async (req, res) => {
+  const id = Number(req.params.visitId);
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid visit ID" });
+  const visit = await prisma.showVisit.findUnique({ where: { id }, select: { visitDate: true } });
+  if (!visit) return res.status(404).json({ error: "Show visit not found" });
+  const publication = parsePublication(req.body, visit.visitDate);
+  if (!publication.data) return res.status(400).json({ error: publication.error });
+  const result = await prisma.showVisit.updateMany({
+    where: { id, visitDate: visit.visitDate },
+    data: publication.data,
+  });
+  if (!result.count) return res.status(409).json({ error: "Visit changed. Refresh and try again." });
+  res.json({ id });
+});
+
 router.patch("/visits/:visitId", async (req, res) => {
   const visitId = Number(req.params.visitId);
   const { visitDate, notes } = req.body;
@@ -319,6 +336,14 @@ router.patch("/visits/:visitId", async (req, res) => {
       });
     }
 
+    const publication = req.body.customerDetails === undefined ? undefined : parsePublication(req.body.customerDetails, new Date(visitDate));
+    if (publication?.error) {
+      return res.status(400).json({ error: publication.error });
+    }
+    if (req.body.customerDetails === undefined && existing.endDate && existing.endDate < new Date(visitDate)) {
+      return res.status(400).json({ error: "Update the event end date before moving the visit." });
+    }
+
     if (existing.status !== "PLANNED") {
       return res.status(409).json({
         error:
@@ -335,6 +360,7 @@ router.patch("/visits/:visitId", async (req, res) => {
 
         data: {
           visitDate: new Date(visitDate),
+          ...publication?.data,
 
           ...(notes !== undefined
             ? {
@@ -2686,6 +2712,9 @@ router.post(
         });
       }
 
+      const publication = parsePublication(req.body.customerDetails ?? visitDefaults(show), parsedVisitDate);
+      if (!publication.data) return res.status(400).json({ error: publication.error });
+
       const existingVisit =
         await prisma.showVisit.findUnique({
           where: {
@@ -2711,6 +2740,7 @@ router.post(
         await prisma.showVisit.create({
           data: {
             showId,
+            ...publication.data,
 
             visitDate:
               parsedVisitDate,

@@ -1,3 +1,4 @@
+import { effectivePublicPrice, listingIssues } from "../../shared/publicInventory";
 import { adminFetch } from "../adminFetch";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -20,6 +21,9 @@ export type CatalogProduct = {
   quantityPerParent: number | null;
   sellable: boolean;
   active: boolean;
+  publicType?: string | null;
+  publicLanguage?: string | null;
+  showWhenSoldOut?: boolean;
   useExpectedPriceFallback?: boolean;
   expectedSalePrice: string | number | null;
   publicVisible: boolean;
@@ -31,6 +35,10 @@ export type CatalogProduct = {
 };
 
 type NewProductForm = {
+  publicType: string;
+  publicLanguage: string;
+  showWhenSoldOut: boolean;
+  useExpectedPriceFallback: boolean;
   itemId: string;
   name: string;
   displayName: string;
@@ -71,6 +79,10 @@ export default function ProductModal({
 
   const [form, setForm] =
     useState<NewProductForm>({
+      publicType: product?.publicType ?? "",
+      publicLanguage: product?.publicLanguage ?? "",
+      showWhenSoldOut: product?.showWhenSoldOut ?? false,
+      useExpectedPriceFallback: product?.useExpectedPriceFallback !== false,
       itemId: product?.itemId ?? "",
       name: product?.name ?? "",
       displayName: product?.displayName ?? "",
@@ -118,6 +130,13 @@ export default function ProductModal({
   const [imageUrl, setImageUrl] =
     useState<string | null>(product?.imageUrl ?? null);
 
+  const listing = {
+    ...form,
+    publicPrice: form.publicPrice === "" ? null : Number(form.publicPrice),
+    expectedSalePrice: form.expectedSalePrice === "" ? null : Number(form.expectedSalePrice),
+  };
+  const effective = effectivePublicPrice(listing);
+
   function updateForm<
     K extends keyof NewProductForm,
   >(
@@ -127,6 +146,7 @@ export default function ProductModal({
     setForm((current) => ({
       ...current,
       [field]: value,
+      ...(field === "publicPrice" && value === "" && product?.publicPrice != null ? { useExpectedPriceFallback: true } : {}),
       ...(field === "unitType" && value === "CASE" ? {type: "SEALED" as const} : {}),
     }));
   }
@@ -221,6 +241,10 @@ export default function ProductModal({
           body: JSON.stringify({
             itemId,
             name,
+            publicType: form.publicType.trim() || null,
+            publicLanguage: form.publicLanguage.trim() || null,
+            showWhenSoldOut: form.showWhenSoldOut,
+            ...(form.useExpectedPriceFallback && product?.useExpectedPriceFallback === false ? { useExpectedPriceFallback: true } : {}),
             displayName: form.displayName.trim() || null,
             shortDescription: form.shortDescription.trim() || null,
             type: form.type,
@@ -242,21 +266,15 @@ export default function ProductModal({
 
             sellable: form.unitType === "CASE" ? false : form.sellable,
 
-            expectedSalePrice:
-              form.expectedSalePrice ===
-              ""
-                ? null
-                : Number(
-                    form.expectedSalePrice
-                  ),
+            ...(!product || form.expectedSalePrice !== (product.expectedSalePrice?.toString() ?? "")
+              ? { expectedSalePrice: listing.expectedSalePrice } : {}),
 
             publicVisible:
               form.publicVisible,
 
-            publicPrice:
-              form.publicPrice === ""
-                ? null
-                : Number(form.publicPrice),
+            ...(!product || form.publicPrice !== (product.publicPrice?.toString() ?? "") ||
+              (product.useExpectedPriceFallback === false && form.useExpectedPriceFallback)
+              ? { publicPrice: listing.publicPrice } : {}),
 
             featured:
               form.featured,
@@ -604,7 +622,7 @@ export default function ProductModal({
 
           <FormField
             label="Customer Display Name"
-            hint="Optional. The public site uses this name instead of the canonical Product Name."
+            hint="Required for publication. Internal product names stay private."
           >
             <input
               value={form.displayName}
@@ -636,14 +654,23 @@ export default function ProductModal({
             <div className="product-public-controls__heading">
               <div>
                 <strong>Public catalog</strong>
-                <p>Control how this product will appear on the customer site.</p>
+                <p>Manage customer details here. Approve each image in Manage Public Listings.</p>
               </div>
-              <span>{form.publicVisible ? "Visible" : "Hidden"}</span>
+              <span>{form.publicVisible ? "Public flag set" : "Hidden"}</span>
             </div>
 
+            <FormField label="Customer product type" hint="Use the same type across matching listings.">
+              <input maxLength={80} value={form.publicType} placeholder="Booster box"
+                onChange={event => updateForm("publicType", event.target.value)} style={inputStyle} />
+            </FormField>
+            <FormField label="Language">
+              <input maxLength={60} value={form.publicLanguage} placeholder="English"
+                onChange={event => updateForm("publicLanguage", event.target.value)} style={inputStyle} />
+            </FormField>
             <FormField
               label="Public Price"
-              hint="Optional. Leave blank to display the Expected Sale Price publicly."
+              hint={effective === null ? "No effective price. Set an override or use Expected Sale Price."
+                : "$" + effective.toFixed(2) + (form.publicPrice ? " override. Clear to follow Expected Sale Price." : " from Expected Sale Price.")}
             >
               <div style={{ position: "relative" }}>
                 <span
@@ -665,20 +692,31 @@ export default function ProductModal({
                   onChange={(event) =>
                     updateForm("publicPrice", event.target.value)
                   }
-                  placeholder={product?.useExpectedPriceFallback === false ? "Not set" : form.expectedSalePrice || "0.00"}
+                  placeholder={form.useExpectedPriceFallback ? form.expectedSalePrice || "Not set" : "Default disabled"}
                   style={{ ...inputStyle, paddingLeft: "28px" }}
                 />
               </div>
             </FormField>
 
+            {!form.useExpectedPriceFallback && !form.publicPrice && (
+              <button type="button" style={secondaryButtonStyle} onClick={() => updateForm("useExpectedPriceFallback", true)}>
+                Use Expected Sale Price
+              </button>
+            )}
+            <p>{!form.sellable || product?.active === false
+              ? "Only active sellable units can appear publicly."
+              : listingIssues(listing).join(" / ") || "Listing details complete"}</p>
+            <label><input type="checkbox" checked={form.showWhenSoldOut}
+              onChange={event => updateForm("showWhenSoldOut", event.target.checked)} /> Show when sold out</label>
             <div className="product-public-controls__toggles">
               <label>
                 <input
                   type="checkbox"
                   checked={form.publicVisible}
-                  onChange={(event) =>
-                    updateForm("publicVisible", event.target.checked)
-                  }
+                  onChange={event => {
+                    const checked = event.target.checked;
+                    setForm(current => ({ ...current, publicVisible: checked, featured: checked && current.featured }));
+                  }}
                 />
                 <span>
                   <strong>Show publicly</strong>

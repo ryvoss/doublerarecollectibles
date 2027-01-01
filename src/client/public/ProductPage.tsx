@@ -4,10 +4,13 @@ import type { InventoryProduct } from "./inventoryBrowse";
 
 type ProductPageProps = {
   product?: InventoryProduct;
+  loading: boolean;
+  failed: boolean;
+  retry: () => void;
   onNavigate: (path: string) => void;
 };
 
-export default function ProductPage({ product, onNavigate }: ProductPageProps) {
+export default function ProductPage({ product, onNavigate, loading, failed, retry }: ProductPageProps) {
   const previous = window.history.state?.inventoryReturn;
   const fromInventory = typeof previous === "string" && /^\/inventory(?:\?|$)/.test(previous);
 
@@ -26,7 +29,12 @@ export default function ProductPage({ product, onNavigate }: ProductPageProps) {
       <a className="store-back" href={fromInventory ? previous : "/inventory"} onClick={back}>
         Back to Inventory
       </a>
-      {product ? (
+      {loading ? <p role="status">Loading product...</p> : failed ? (
+        <div role="alert" className="store-inventory-alert">
+          <h1>Product unavailable</h1>
+          <button type="button" onClick={retry}>Try again</button>
+        </div>
+      ) : product ? (
         <article>
           <ProductImage product={product} />
           <div>

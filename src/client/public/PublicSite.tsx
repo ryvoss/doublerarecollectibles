@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import HomePage from "./HomePage";
 import InventoryPage from "./InventoryPage";
 import ProductPage from "./ProductPage";
-import { products } from "./inventoryFixtures";
+import { usePublicInventory } from "./usePublicInventory";
 import ShowsPage from "./ShowsPage";
 import ShowDetailPage from "./ShowDetailPage";
-import { showsForPreview } from "./showFixtures";
-import { chicagoDay } from "./showSchedule";
+import { usePublicShows } from "./usePublicShows";
 import "./PublicSite.css";
 
 const pages = [
@@ -26,39 +25,59 @@ export default function PublicSite({ pathname, search, onNavigate }: PublicSiteP
   const productDetail = pathname.startsWith("/inventory/");
   const showDetail = pathname.startsWith("/shows/");
   const detail = productDetail || showDetail;
-  const product = productDetail ? products.find(item => pathname === "/inventory/" + item.slug) : undefined;
-  const today = chicagoDay(new Date());
-  const show = showDetail ? showsForPreview?.(today).find(item => pathname === "/shows/" + item.slug) : undefined;
+  const { products, loading, failed, retry } = usePublicInventory(pathname);
+  const product = productDetail ? products[0] : undefined;
+  const calendar = usePublicShows(pathname);
+  const { show, today } = calendar;
   const parent = showDetail ? "/shows" : productDetail ? "/inventory" : pathname;
   const page = pages.find(item => item.path === parent) ?? pages[0]!;
-  const label = showDetail ? show?.name ?? "Show Not Found"
-    : productDetail ? product?.name ?? "Product Not Found" : page.label;
+  const productTitle = failed ? "Product unavailable" : loading ? "Loading product" : product?.name ?? "Product Not Found";
+  const label = showDetail ? calendar.loading ? "Loading show" : calendar.failed ? "Show unavailable" : show?.name ?? "Show Not Found" : productDetail ? productTitle : page.label;
   const Page = page.component;
   const main = useRef<HTMLElement>(null);
-  const previousPath = useRef(pathname);
+  const previousPath = useRef(pathname + search);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.title = page.path === "/" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles";
-    if (previousPath.current !== pathname) {
-      const previous = previousPath.current;
-      previousPath.current = pathname;
-      // A direct detail link has no saved grid. Focusing its card can strand keyboard users below the fold.
-      const returning = pathname === "/inventory" && previous.startsWith("/inventory/")
-        && typeof history.state?.inventoryScroll === "number";
-      const card = returning ? document.getElementById("product-" + previous.slice("/inventory/".length)) : null;
-      const back = detail ? main.current?.querySelector<HTMLAnchorElement>(".store-back") : null;
-      const savedShow = pathname === "/shows" && typeof history.state?.showSlug === "string"
-        && typeof history.state?.showsScroll === "number";
-      const row = savedShow ? document.getElementById("show-" + history.state.showSlug) : null;
-      (card ?? row ?? back ?? main.current)?.focus({ preventScroll: true });
-      const scroll = pathname === "/inventory" ? history.state?.inventoryScroll : row ? history.state.showsScroll : 0;
-      window.scrollTo(0, scroll ?? 0);
-    }
-  }, [detail, label, page, pathname]);
+    const url = pathname + search;
+    const previous = previousPath.current;
+    // Restoring a cold history entry needs the grid to exist before focusing a card or scrolling.
+    if ((loading || calendar.loading) && !detail && typeof history.state?.storeScroll === "number") return;
+    previousPath.current = url;
+    if (previous === url) return;
 
-  function navigate(path: string) {
-    if (path === pathname) main.current?.focus();
-    onNavigate(path);
+    const saved = history.state;
+    const changedPage = previous.split("?")[0] !== pathname;
+    if (changedPage) {
+      const origin = saved?.returnFocus ? document.getElementById(saved.returnFocus) : null;
+      const back = detail ? main.current?.querySelector<HTMLAnchorElement>(".store-back") : null;
+      (origin ?? back ?? main.current)?.focus({ preventScroll: true });
+    }
+    // Filter edits stay in place. History traversal can restore a prior filtered grid.
+    if (changedPage || typeof saved?.storeScroll === "number") {
+      window.scrollTo(0, saved?.storeScroll ?? 0);
+    }
+  }, [calendar.loading, detail, label, loading, page, pathname, search]);
+
+  function navigate(path: string, replace = false) {
+    if (path === pathname) {
+      main.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (!replace && path !== location.pathname + location.search + location.hash) {
+      // Save the outgoing entry before the root router pushes a new one.
+      let returnFocus = history.state?.returnFocus;
+      if (pathname === "/inventory" && path.startsWith("/inventory/")) {
+        returnFocus = "product-" + path.slice("/inventory/".length);
+      } else if (pathname === "/shows" && path.startsWith("/shows/")) {
+        returnFocus = "show-" + path.slice("/shows/".length);
+      } else if (returnFocus) {
+        const bounds = document.getElementById(returnFocus)?.getBoundingClientRect();
+        if (!bounds || bounds.bottom <= 0 || bounds.top >= window.innerHeight) returnFocus = null;
+      }
+      history.replaceState({ ...history.state, storeScroll: window.scrollY, returnFocus }, "");
+    }
+    onNavigate(path, replace);
   }
 
   return (
@@ -66,11 +85,24 @@ export default function PublicSite({ pathname, search, onNavigate }: PublicSiteP
       <PublicHeader key={pathname} page={page} onNavigate={navigate} />
       <main ref={main} tabIndex={-1} aria-label={label}>
         {showDetail ? (
-          <ShowDetailPage show={show} today={today} onNavigate={onNavigate} />
+          <ShowDetailPage calendar={calendar} show={show} today={today} onNavigate={navigate} />
         ) : productDetail ? (
-          <ProductPage key={pathname} product={product} onNavigate={onNavigate} />
+          <ProductPage key={pathname} product={product} onNavigate={navigate}
+            loading={loading} failed={failed} retry={retry} />
         ) : (
-          <Page search={search} onNavigate={onNavigate} />
+          <>
+            {page.path === "/inventory" && (loading || failed) ? (
+              <div className="store-inventory"><h1>Inventory</h1></div>
+            ) : (
+              <Page calendar={calendar} products={products} search={search} onNavigate={navigate} />
+            )}
+            {loading && <p role="status">Loading inventory...</p>}
+            {failed && (
+              <p role="alert" className="store-inventory-alert">
+                Inventory is temporarily unavailable. <button type="button" onClick={retry}>Try again</button>
+              </p>
+            )}
+          </>
         )}
       </main>
     </div>

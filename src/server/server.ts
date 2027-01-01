@@ -1,3 +1,4 @@
+import { createPublicShowsRouter } from "./routes/publicShows";
 import { createAccountingRouter } from "./routes/accounting";
 import "dotenv/config";
 
@@ -23,6 +24,7 @@ import { productImageStorage } from "./services/productImageStorage";
 import siteRouter from "./routes/site";
 import packPoolsRouter from "./routes/packPools";
 import { createAuthRouter } from "./routes/auth";
+import { createPublicCatalogRouter, catalogReader } from "./routes/publicCatalog";
 import { blockRetiredStorefront, mountApiRoutes } from "./routes/mountApiRoutes";
 import {
   assertDatabaseEnvironment,
@@ -74,6 +76,9 @@ if (production) {
 app.use(securityHeaders(production));
 app.use(permissionsPolicy);
 blockRetiredStorefront(app, noStore);
+// Only explicitly public read routes bypass session loading.
+app.use("/api/public", createPublicShowsRouter(prisma));
+app.use("/api/public", createPublicCatalogRouter(catalogReader(prisma), productImageStorage));
 app.use(express.json({ limit: "256kb", strict: true }));
 app.use(createAdminSessionMiddleware(production));
 app.use(passport.initialize());

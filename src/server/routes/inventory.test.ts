@@ -54,7 +54,7 @@ test("reorder update changes only the eligible product threshold", async t => {
   assert.deepEqual(query, { where: { id: 7, active: true, sellable: true, type: "SEALED" }, data: { reorderPoint: 25 } });
 });
 
-test("price edits preserve the storefront and reject conflicting or malformed writes", async t => {
+test("price edits follow the default without writing overrides and reject conflicting or malformed writes", async t => {
   const delegate = prisma.product as unknown as {
     findUnique: () => Promise<unknown>;
     updateMany: (args: {data: object; where: {expectedSalePrice: number | null}}) => Promise<{count: number}>;
@@ -74,11 +74,12 @@ test("price edits preserve the storefront and reject conflicting or malformed wr
     request(app).patch("/7/expected-sale-price").send({ previousPrice, expectedSalePrice });
   for (const value of [-1, 1.111, "4", 100000000]) await patch(85, value).expect(400);
   await patch(85, 75).expect(200);
-  assert.deepEqual(writes, [{ expectedSalePrice: 75, useExpectedPriceFallback: false, publicPrice: 85 }]);
+  assert.deepEqual(writes, [{ expectedSalePrice: 75 }]);
   await patch(85, 70).expect(409);
   await patch(75, null).expect(200);
   await patch(null, 0).expect(200);
-  assert.equal(product.publicPrice, 85);
+  assert.equal(product.publicPrice, null);
+  assert.equal(product.useExpectedPriceFallback, true);
   assert.equal(product.expectedSalePrice, 0);
   assert.equal(writes.length, 3);
 });

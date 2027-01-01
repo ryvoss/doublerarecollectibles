@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { inboundBatchQuantity, remainingBatchQuantity } from "../services/inventoryCost";
+import { listingIssues } from "../../shared/publicInventory";
 import { developmentErrorDetails, logServerError } from "../security/logging";
 import { Router } from "express";
 import { prisma } from "../prisma";
@@ -21,6 +24,45 @@ import { parseImageBody } from "../middleware/imageUpload";
 import { ProductImageConflictError, replaceProductImage } from "../services/productImageReplacement";
 
 const router = Router();
+
+class ListingError extends Error {}
+
+function listingMetadata(input: Record<string, unknown>) {
+  const result: { publicType?: string | null; publicLanguage?: string | null; showWhenSoldOut?: boolean } = {};
+  for (const key of ["publicType", "publicLanguage"] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (value !== null && (typeof value !== "string" || value.trim().length > (key === "publicType" ? 80 : 60))) {
+      throw new ListingError("Enter a valid customer product type and language.");
+    }
+    result[key] = value?.trim() || null;
+  }
+  if (input.showWhenSoldOut !== undefined) {
+    if (typeof input.showWhenSoldOut !== "boolean") throw new ListingError("Invalid sold-out visibility.");
+    result.showWhenSoldOut = input.showWhenSoldOut;
+  }
+  return result;
+}
+
+function newSlug(name: string | null | undefined) {
+  const prefix = name?.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 80).replace(/^-|-$/g, "");
+  return (prefix || "product") + "-" + randomUUID();
+}
+
+function validateListing(item: {
+  active: boolean; sellable: boolean; publicVisible: boolean; featured: boolean;
+  displayName?: string | null; publicType?: string | null; publicLanguage?: string | null;
+  expectedSalePrice: unknown; publicPrice: unknown; useExpectedPriceFallback?: boolean;
+}) {
+  if (!item.publicVisible && !item.featured) return;
+  if (!item.active || !item.sellable) throw new ListingError("Publish only active, sellable products.");
+  const issues = listingIssues({
+    ...item,
+    publicPrice: item.publicPrice == null ? null : Number(item.publicPrice),
+    expectedSalePrice: item.expectedSalePrice == null ? null : Number(item.expectedSalePrice),
+  });
+  if (issues.length) throw new ListingError(issues.join(". ") + ".");
+}
 
 // ---------------------------------------------------------
 // HELPERS
@@ -169,6 +211,7 @@ router.get("/public-listings", async (_req, res) => {
       where: {
         active: true,
         sellable: true,
+        unitType: { not: "CASE" },
       },
       select: {
         id: true,
@@ -176,6 +219,11 @@ router.get("/public-listings", async (_req, res) => {
         displayName: true,
         shortDescription: true,
         imageKey: true,
+        publicType: true,
+        publicLanguage: true,
+        showWhenSoldOut: true,
+        publicSlug: true,
+        publicImageApproved: true,
         useExpectedPriceFallback: true,
         expectedSalePrice: true,
         publicPrice: true,
@@ -198,22 +246,17 @@ router.get("/public-listings", async (_req, res) => {
     });
 
     const listings: AdminPublicListingItem[] = products.map((product) => {
-      const unitsAvailable = product.inventoryBatches.reduce(
-        (total, batch) =>
-          total + batch.quantityReceived - batch.quantitySold,
-        0,
-      ) - product.inventoryBatches.reduce(
-        (total, batch) => total + batch.quantityConverted,
-        0,
-      );
-      const unitsInbound = product.inventoryBatches.reduce(
-        (total, batch) => total + batch.quantityPurchased - batch.quantityReceived,
-        0,
-      );
+      const unitsAvailable = product.inventoryBatches.reduce((sum, batch) => sum + remainingBatchQuantity(batch), 0);
+      const unitsInbound = product.inventoryBatches.reduce((sum, batch) => sum + inboundBatchQuantity(batch), 0);
 
       return {
         id: product.id,
         internalName: product.name,
+        publicType: product.publicType,
+        publicLanguage: product.publicLanguage,
+        showWhenSoldOut: product.showWhenSoldOut,
+        publicSlug: product.publicSlug,
+        publicImageApproved: Boolean(product.imageKey && product.publicImageApproved),
         displayName: product.displayName,
         shortDescription: product.shortDescription,
         imageUrl: productImageStorage.getPublicUrl(product.imageKey),
@@ -269,6 +312,7 @@ router.patch("/public-listings", async (req, res) => {
       "shortDescription",
       "publicPrice",
       "compareAtPrice",
+      "publicType", "publicLanguage", "showWhenSoldOut", "approvedImageUrl", "useExpectedPriceFallback",
       "publicVisible",
       "featured",
     ]);
@@ -284,7 +328,7 @@ router.patch("/public-listings", async (req, res) => {
 
       if (Object.keys(update).some((key) => !allowedKeys.has(key))) {
         return res.status(400).json({
-          error: "Public listing updates may only change presentation, visibility, price, and featured state",
+          error: "Only listing fields can be changed here.",
         });
       }
 
@@ -300,7 +344,18 @@ router.patch("/public-listings", async (req, res) => {
       }
 
       const parsed: AdminPublicListingUpdate = { id: update.id };
-      let changedFieldCount = 0;
+      Object.assign(parsed, listingMetadata(update));
+      if (update.useExpectedPriceFallback !== undefined) {
+        if (update.useExpectedPriceFallback !== true) throw new ListingError("Only restoring expected pricing is supported.");
+        parsed.useExpectedPriceFallback = true;
+      }
+      if (update.approvedImageUrl !== undefined) {
+        if (update.approvedImageUrl !== null && typeof update.approvedImageUrl !== "string") {
+          throw new ListingError("Review the current product image.");
+        }
+        parsed.approvedImageUrl = update.approvedImageUrl;
+      }
+      let changedFieldCount = Object.keys(parsed).length - 1;
 
       if (update.displayName !== undefined) {
         if (update.displayName === null || update.displayName === "") {
@@ -406,7 +461,10 @@ router.patch("/public-listings", async (req, res) => {
           sellable: true,
         },
         select: {
-          id: true,
+          id: true, updatedAt: true, active: true, sellable: true, unitType: true,
+          publicVisible: true, featured: true,
+          displayName: true, publicType: true, publicLanguage: true, publicSlug: true,
+          imageKey: true, expectedSalePrice: true, useExpectedPriceFallback: true,
           publicPrice: true,
           compareAtPrice: true,
           priceUpdatedAt: true,
@@ -420,8 +478,15 @@ router.patch("/public-listings", async (req, res) => {
       const eligibleById = new Map(eligibleProducts.map(product => [product.id, product]));
       const changedAt = new Date();
       for (const update of parsedUpdates) {
-        const { id, ...data } = update;
+        const { id, approvedImageUrl, ...data } = update;
         const existing = eligibleById.get(id)!;
+        if (approvedImageUrl != null && (!existing.imageKey ||
+            approvedImageUrl !== productImageStorage.getPublicUrl(existing.imageKey))) {
+          throw new ListingError("Image changed. Refresh and review the replacement.");
+        }
+        if (data.publicPrice === null && existing.publicPrice !== null) data.useExpectedPriceFallback = true;
+        const next = { ...existing, ...data };
+        validateListing({ ...next, sellable: next.sellable && next.unitType !== "CASE" });
         const priceState = resolvePublicPriceUpdate({
           publicPrice: existing.publicPrice === null ? null : Number(existing.publicPrice),
           compareAtPrice: existing.compareAtPrice === null ? null : Number(existing.compareAtPrice),
@@ -431,9 +496,11 @@ router.patch("/public-listings", async (req, res) => {
           compareAtPrice: data.compareAtPrice,
         }, changedAt);
         await tx.product.update({
-          where: { id },
+          where: { id, updatedAt: existing.updatedAt },
           data: {
             ...data,
+            ...(!existing.publicSlug && next.publicVisible ? { publicSlug: newSlug(next.displayName) } : {}),
+            ...(approvedImageUrl !== undefined ? { publicImageApproved: approvedImageUrl !== null } : {}),
             publicPrice: priceState.publicPrice,
             compareAtPrice: priceState.compareAtPrice,
             priceUpdatedAt: priceState.priceUpdatedAt,
@@ -444,6 +511,10 @@ router.patch("/public-listings", async (req, res) => {
 
     res.json({ updated: parsedUpdates.length });
   } catch (error) {
+    if (error instanceof ListingError) return res.status(400).json({ error: error.message });
+    if (error instanceof Error && "code" in error && error.code === "P2025") {
+      return res.status(409).json({ error: "Product changed. Refresh and review the listing." });
+    }
     if (error instanceof Error && error.message === "INELIGIBLE_PUBLIC_LISTING_PRODUCT") {
       return res.status(400).json({
         error: "Only active sellable products can be managed as public listings",
@@ -503,7 +574,7 @@ router.put(
         storage: productImageStorage,
         updateImageKey: async (imageKey) => (await prisma.product.updateMany({
           where: { id: productId, imageKey: product.imageKey },
-          data: { imageKey },
+          data: { imageKey, publicImageApproved: false },
         })).count === 1,
         onCleanupError: (cleanupError) => logServerError("Old product image cleanup failed:", cleanupError),
       });
@@ -535,7 +606,7 @@ router.delete("/:productId/image", async (req, res) => {
 
     const updated = await prisma.product.updateMany({
       where: { id: productId, imageKey: product.imageKey },
-      data: { imageKey: null },
+      data: { imageKey: null, publicImageApproved: false },
     });
     if (updated.count !== 1) {
       return res.status(409).json({ error: "The product image changed during removal. Try again." });
@@ -767,7 +838,8 @@ router.post("/", async (req, res) => {
     ) {
       const price = Number(publicPrice);
 
-      if (!Number.isFinite(price) || price < 0) {
+      if ((typeof publicPrice !== "number" && typeof publicPrice !== "string") ||
+          !String(publicPrice).trim() || !isValidPublicMoney(price)) {
         return res.status(400).json({
           error: "Public price must be a valid non-negative number",
         });
@@ -841,6 +913,12 @@ router.post("/", async (req, res) => {
     // CREATE
     // -----------------------------------------------------
 
+    const metadata = listingMetadata(req.body);
+    validateListing({
+      ...metadata, active: active ?? true, sellable: cleanUnitType !== "CASE" && (sellable ?? true),
+      displayName: cleanDisplayName, publicVisible: publicVisible ?? false, featured: featured ?? false,
+      expectedSalePrice: cleanExpectedSalePrice, publicPrice: cleanPublicPrice,
+    });
     if (cleanUnitType === "CASE") {
       const product = await saveCaseProduct({
         itemId: normalizedItemId, name: name.trim(), type,
@@ -872,6 +950,8 @@ router.post("/", async (req, res) => {
     const product =
       await prisma.product.create({
         data: {
+          ...metadata,
+          publicSlug: publicVisible ? newSlug(cleanDisplayName) : null,
           itemId: normalizedItemId,
           name: name.trim(),
           displayName: cleanDisplayName,
@@ -911,6 +991,7 @@ router.post("/", async (req, res) => {
 
     res.status(201).json(adminProductResponse(product));
   } catch (error) {
+    if (error instanceof ListingError) return res.status(400).json({ error: error.message });
     logServerError(
       "Error creating product:",
       error
@@ -976,7 +1057,9 @@ router.patch(
       // Start with an empty update object.
       // Only fields actually supplied by the frontend
       // will be changed.
-      const updateData: {
+      const updateData: ReturnType<typeof listingMetadata> & {
+        publicSlug?: string;
+        useExpectedPriceFallback?: boolean;
         itemId?: string;
         name?: string;
         displayName?: string | null;
@@ -1176,7 +1259,8 @@ router.patch(
         } else {
           const price = Number(publicPrice);
 
-          if (!Number.isFinite(price) || price < 0) {
+          if ((typeof publicPrice !== "number" && typeof publicPrice !== "string") ||
+              !String(publicPrice).trim() || !isValidPublicMoney(price)) {
             return res.status(400).json({
               error: "Public price must be a valid non-negative number",
             });
@@ -1283,6 +1367,28 @@ router.patch(
       // UPDATE
       // ---------------------------------------------------
 
+      Object.assign(updateData, listingMetadata(req.body));
+      if (updateData.publicPrice === null && (existingProduct.publicPrice !== null || req.body.useExpectedPriceFallback === true)) {
+        updateData.useExpectedPriceFallback = true;
+      }
+      const next = { ...existingProduct, ...updateData };
+      // Preserve legacy flags during unrelated catalog edits. Validate changes that can make a listing eligible.
+      const publishing = (next.publicVisible && !existingProduct.publicVisible) || (next.featured && !existingProduct.featured);
+      if (publishing || (next.publicVisible && next.sellable && next.active && (
+        next.displayName !== existingProduct.displayName || next.publicType !== existingProduct.publicType ||
+        next.publicLanguage !== existingProduct.publicLanguage || next.showWhenSoldOut !== existingProduct.showWhenSoldOut ||
+        next.unitType !== existingProduct.unitType || !existingProduct.sellable ||
+        Number(next.publicPrice) !== Number(existingProduct.publicPrice) ||
+        (next.publicPrice === null) !== (existingProduct.publicPrice === null) ||
+        updateData.useExpectedPriceFallback === true
+      ))) {
+        validateListing({ ...next, sellable: next.sellable && next.unitType !== "CASE" });
+        if (!next.publicSlug) updateData.publicSlug = newSlug(next.displayName);
+      }
+      if (!next.publicVisible && next.featured && existingProduct.publicVisible) {
+        throw new ListingError("Remove Featured before hiding this product.");
+      }
+
       if ((updateData.unitType ?? existingProduct.unitType) === "CASE") {
         const product = await saveCaseProduct({
           id: productId, itemId: updateData.itemId ?? existingProduct.itemId,
@@ -1356,13 +1462,17 @@ router.patch(
       const product =
         await prisma.product.update({
           where: {
-            id: productId,
+            id: productId, updatedAt: existingProduct.updatedAt,
           },
           data: updateData,
         });
 
       res.json(adminProductResponse(product));
     } catch (error) {
+      if (error instanceof ListingError) return res.status(400).json({ error: error.message });
+      if (error instanceof Error && "code" in error && error.code === "P2025") {
+        return res.status(409).json({ error: "Product changed. Refresh and review before saving." });
+      }
       logServerError(
         "Error updating product:",
         error

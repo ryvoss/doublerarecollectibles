@@ -14,11 +14,16 @@ import { createRoot } from 'react-dom/client';
 import Reports from './src/client/pages/ReportsPage';
 import App from './src/App';
 import RootApp from './src/RootApp';
+import { products as samples } from './src/client/public/inventoryFixtures';
+import { previewShows } from './src/client/public/showFixtures';
+import { chicagoDay } from './src/client/public/showSchedule';
+import ShowAdmin from './src/client/pages/ShowsPage';
 import Manager from './src/client/pages/PublicSiteManagerPage';
 import { PUBLIC_SITE_DEFAULTS, EMPTY_PUBLIC_SITE_ASSETS } from './src/shared/publicSite';
 import Editor from './src/client/components/StorefrontContentManager';
 import AdminQueryProvider from './src/client/queries/AdminQueryProvider';
 import { adminQuery } from './src/client/queries/adminQueries';
+import PublicListingManager from './src/client/components/PublicListingManager';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 window.React = React;
 const root = createRoot(document.getElementById('root'));
@@ -36,9 +41,61 @@ const fundPayload = balance => ({sealedBalance:balance, singlesBalance:'0',total
 const ledger = {rows:[{id:'FUND-1',date:'2026-11-01',type:'Other Cash Movement',sourceType:'FUNDS',sourceId:1,description:'Fixture ledger entry',detail:'Fixture details',createdAt:'2026-11-01',category:'Other',amount:'1.00'}],summary:{revenue:'0',cogs:'0',grossProfit:'0',expenses:'0',netOperatingProfit:'0',inventoryPurchases:'0',inventoryCashPaid:'0',netCashMovement:'1'}};
 window.failReference = false;
 const emptyPerformance = revenue => ({totals:{revenue,cogs:0,grossProfit:0,grossMargin:0,unitsSold:0,saleCount:0},products:[],trends:[],shows:[],visits:[],pack:{summary:{},products:[]}});
+// Only the browser fixture supplies synthetic catalog responses. Exercise the real fetch adapter.
+window.catalogCalls = [];
+window.catalogRows = samples.map((item, i) => ({
+  slug:item.slug, name:item.name, type:item.type, language:item.language, priceCents:item.priceCents,
+  availability:item.availability, description:item.description, featured:i < 4,
+  imageUrl:item.image ? '/api/public/catalog-images/'+item.slug+'/'+String(i+1).padStart(64,'0')+'.webp' : null,
+}));
 window.fetch = async (url, init = {}) => {
+  if (url === '/api/shows/41/performance' && window.calendarQA) return new Promise(() => {});
+  if (url === '/api/shows' && window.managerVisits) return Response.json([{id:17,name:'Fixture Hall',active:true,venue:'Hall',location:'Madison',boothInfo:'Table 2',publicNote:null,visits:window.managerVisits}]);
+  if (url === '/api/shows/17/visits' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    window.managerVisits.push({...body.customerDetails,id:81,status:'PLANNED',visitDate:body.visitDate});
+    return Response.json({id:81},{status:201});
+  }
+  if (url === '/api/shows/visits/81/customer-details' && init.method === 'PATCH') {
+    window.lockedPayload=JSON.parse(init.body);
+    return Response.json({id:81});
+  }
+  if (url === '/api/shows/visits/81' && init.method === 'PATCH') {
+    const body = JSON.parse(init.body);
+    window.visitEdit = body;
+    Object.assign(window.managerVisits[0],body.customerDetails);
+    return Response.json({id:81});
+  }
+  if (url === '/api/shows' && window.calendarQA) return Response.json([{id:41,name:'Recurring QA',active:true,visits:[],venue:'Hall',location:'Chicago',notes:'Internal only'}]);
+  if (url === '/api/public/shows' || url.startsWith('/api/public/shows/')) {
+    if (init.credentials !== 'omit') throw Error('Unexpected show credentials');
+    const shows = previewShows(chicagoDay(new Date()));
+    if (url === '/api/public/shows') return Response.json({shows});
+    const item = shows.find(s => url === '/api/public/shows/'+s.slug);
+    return item ? Response.json(item) : new Response(null,{status:404});
+  }
+  if (url === '/api/public/catalog' || url.startsWith('/api/public/catalog/')) {
+    if (init.credentials !== 'omit' || (init.method ?? 'GET') !== 'GET') throw Error('Unexpected catalog credentials or method');
+    catalogCalls.push(url);
+    if (window.catalogFailure) return new Response(null, {status:503});
+    if (url === '/api/public/catalog') {
+      if (window.holdCatalog) await new Promise(resolve => { window.releaseCatalog = resolve; });
+      return Response.json({products:catalogRows});
+    }
+    const product = catalogRows.find(p => url === '/api/public/catalog/'+p.slug);
+    return product ? Response.json(product) : new Response(null, {status:404});
+  }
   const record = {url:String(url), signal:init.signal, method:init.method || 'GET', body:init.body};
   window.requests.push(record);
+  if (url === '/api/products/public-listings' && window.sampleListing) {
+    if (record.method === 'PATCH') {
+      const [change] = JSON.parse(record.body).updates;
+      window.listingWrite = change;
+      Object.assign(window.sampleListing, change);
+      return Response.json({updated:1});
+    }
+    return Response.json([window.sampleListing]);
+  }
   if (url === '/api/reports/business-intelligence') {
     return new Promise(resolve => {
       window.completeBI = () => resolve(Response.json({metadata:{schemaVersion:"1.0.0"}}, {
@@ -52,7 +109,15 @@ window.fetch = async (url, init = {}) => {
     return Response.json(emptyPerformance(0));
   }
   if (url === '/api/auth/csrf') return Response.json({csrfToken:'x'.repeat(40)});
-  if (url === '/api/site') return Response.json({settings:PUBLIC_SITE_DEFAULTS, assets:EMPTY_PUBLIC_SITE_ASSETS, nextShow:null});
+  if (url === '/api/site/shows/17') {
+    window.showUpdate = JSON.parse(record.body);
+    return Response.json({ok:true});
+  }
+  if (url === '/api/site/shows') return Response.json([{id:17,name:'Fixture Hall',publicVisible:false,
+    venue:'Hall',location:'Madison',boothInfo:'Table 2',publicNote:null,nextVisitDate:null,nextVisitStatus:null}]);
+  if (url === '/api/site') return Response.json({
+    settings:PUBLIC_SITE_DEFAULTS, assets:EMPTY_PUBLIC_SITE_ASSETS, nextShow:{name:'Fixture Hall',date:'2027-02-12'},
+  });
   if (url === '/api/site/content') return Response.json({categories:[],news:[],announcements:[]});
   if (url === '/api/auth/session') return Response.json({authenticated:true,user:{id:1},cacheScope:sessionScope});
   if (url === '/api/auth/logout') return new Response(null, {status:204});
@@ -89,7 +154,7 @@ window.fetch = async (url, init = {}) => {
   return Response.json([]);
 };
 window.mount = kind => {
-  root.render(kind === 'reports' ? <AdminQueryProvider><Reports/></AdminQueryProvider> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : kind === 'shared' ? <AdminQueryProvider><SharedProbe/><SharedProbe/></AdminQueryProvider> : null);
+  root.render(kind === 'calendar' ? <AdminQueryProvider><ShowAdmin/></AdminQueryProvider> : kind === 'publishing' ? <AdminQueryProvider><PublicListingManager onClose={() => {}} /></AdminQueryProvider> : kind === 'reports' ? <AdminQueryProvider><Reports/></AdminQueryProvider> : kind === 'admin' ? <App/> : kind === 'root' ? <RootApp/> : kind === 'shared' ? <AdminQueryProvider><SharedProbe/><SharedProbe/></AdminQueryProvider> : null);
 };
 window.mountManager = () => editor.render(<AdminQueryProvider><Manager/></AdminQueryProvider>);
 window.mountEditor = (kind = 'categories') => editor.render(<AdminQueryProvider><Editor key={kind} kind={kind}/></AdminQueryProvider>);
@@ -116,7 +181,13 @@ window.ready = true;
 `, resolveDir: process.cwd(), loader: "tsx" }, loader: { ".woff2": "file" }, bundle: true, define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.DEV': 'true' }, outfile: path.join(output, "fixture.js"), platform: "browser", format: "esm", logLevel: "silent" });
 
 const server = createServer(async (req, res) => {
-  if (req.url === "/favicon.svg") {
+  if (/^\/api\/public\/catalog-images\/[a-z0-9-]+\/[0-9a-f]{64}\.webp$/.test(req.url)) {
+    const revision = Number(req.url.split("/").pop().split(".")[0]);
+    const [width,height] = [[160,128],[100,180],[200,94]][revision % 3];
+    res.setHeader("Content-Type", "image/svg+xml");
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'"><rect width="100%" height="100%" fill="#484848"/></svg>');
+  }
+  else if (req.url === "/favicon.svg") {
     res.setHeader("Content-Type", "image/svg+xml");
     res.end(await readFile("public/favicon.svg"));
   }
@@ -206,14 +277,13 @@ try {
     await waitFor("document.querySelector('#root > .public-site > header .public-brand')");
     await pause(80);
     assert.equal(await evaluate("document.querySelector('.public-brand').textContent.trim()"), "DOUBLE RARE COLLECTIBLES");
-    assert.deepEqual(await evaluate("[...document.querySelectorAll('#root nav a')].map(a => [a.textContent, a.getAttribute('href')])"),
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#root header nav a')].map(a => [a.textContent, a.getAttribute('href')])"),
       [["Home", "/"], ["Inventory", "/inventory"], ["Shows", "/shows"]]);
     assert.equal(await evaluate(active), label);
     assert.equal(await evaluate("document.title"), label === "Home" ? "Double Rare Collectibles" : label + " | Double Rare Collectibles");
     assert.equal(await evaluate("document.querySelector('.public-brand').pathname"), "/");
-    if (label === "Home") assert.equal(await evaluate("document.querySelectorAll('#root main *').length"), 0);
-    const heading = label === "Shows" ? "Upcoming Shows" : label;
-    assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), label === "Home" ? "" : heading);
+    const heading = label === "Shows" ? "Upcoming Shows" : label === "Home" ? "Double Rare Collectibles" : label;
+    assert.equal(await evaluate("document.querySelector('#root main h1')?.innerText ?? ''"), heading);
     assert.equal(await evaluate("document.querySelector('.public-menu-toggle').offsetWidth > 0"), width < 640);
     assert.equal(await evaluate("document.querySelector('#root nav').offsetWidth > 0"), width >= 640);
     assert.equal(await evaluate("document.querySelectorAll('#root header img').length"), 1);
@@ -221,7 +291,6 @@ try {
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#root .public-site')).backgroundColor"), "rgb(16, 16, 16)");
     const pageHeight = await evaluate("document.querySelector('#root .public-site').offsetHeight");
     if (label === "Inventory") assert.ok(pageHeight > height);
-    else if (label === "Home") assert.equal(pageHeight, height);
     else assert.ok(pageHeight >= height);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.fonts.ready.then(() => true)");
@@ -275,7 +344,7 @@ try {
     const {nodes} = await call("Accessibility.getFullAXTree");
     assert.ok(nodes.some(node => node.role.value === "banner"));
     assert.deepEqual(nodes.filter(node => node.role.value === "heading" && node.properties.some(p => p.name === "level" && p.value.value === 1)).map(node => node.name.value),
-      label === "Home" ? [] : [heading]);
+      [heading]);
     assert.ok(nodes.some(node => node.role.value === "navigation" && node.name.value === "Primary"));
     const fonts = await headingFonts();
     assert.ok(fonts.some(font => font.isCustomFont && font.familyName.includes("Manrope")));
@@ -300,7 +369,7 @@ try {
       await evaluate("history.forward()");
       await waitFor(active + " === 'Shows'");
       await evaluate("document.querySelector('.public-brand').click()");
-      await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+      await waitFor("location.pathname === '/' && document.querySelector('.store-home')");
     }
     assert.equal(await evaluate("requests.length"), 0);
     await evaluate("mount('none')");
@@ -308,6 +377,43 @@ try {
   }
   assert.equal(network.filter(url => url.endsWith(".woff2")).length, 2); // One blocked, one loaded.
   const publicOrigin = "http://127.0.0.1:" + server.address().port;
+  await evaluate("history.replaceState({}, '', '/'); requests=[]; catalogCalls=[]; mount('root')");
+  await waitFor("window.ready && document.querySelector('.store-home .store-product')");
+  assert.deepEqual(await evaluate("catalogCalls"), ["/api/public/catalog"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('main h2')].map(el => el.innerText)"),
+    ["Next Show", "Featured Products", "Browse Inventory"]);
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height: 900, deviceScaleFactor: 1, mobile: false});
+    const columns = await evaluate("getComputedStyle(document.querySelector('.store-home .store-grid')).gridTemplateColumns.split(' ').length");
+    assert.equal(columns, width < 768 ? 2 : 4);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth && [...document.querySelectorAll('main a')].every(a => (a.closest('.store-show') ?? a).getBoundingClientRect().height >= 44)"));
+  }
+  assert.equal(await evaluate("document.querySelectorAll('main .store-product').length"), 4);
+  assert.equal(await evaluate("document.querySelectorAll('main .store-show').length"), 1);
+  await evaluate("scrollTo(0, document.documentElement.scrollHeight)");
+  const homePosition = await evaluate("scrollY");
+  assert.ok(homePosition > 0);
+  const shortcuts = await evaluate("[...document.querySelectorAll('main a')].map(a => a.pathname + a.search)");
+  for (const [index, path] of shortcuts.entries()) {
+    await evaluate("document.querySelectorAll('main a')[" + index + "].click()");
+    await waitFor("location.pathname + location.search === " + JSON.stringify(path) + " && !document.querySelector('.store-home')");
+    if (path.startsWith("/inventory?")) {
+      const type = new URL(path, publicOrigin).searchParams.get("type");
+      const items = await evaluate("[...document.querySelectorAll('.store-product a > span:first-of-type')].map(el => el.innerText)");
+      assert.ok(items.length && items.every(item => item.endsWith(type)));
+    } else if (path.startsWith("/inventory/")) {
+      assert.ok(await evaluate("!!document.querySelector('.store-detail article')"));
+    } else if (path.startsWith("/shows/")) {
+      assert.ok(await evaluate("!!document.querySelector('.store-show-detail article')"));
+    } else if (path === "/shows") {
+      assert.equal(await evaluate("document.querySelector('.store-next-show a').pathname"), shortcuts[1]);
+    }
+    await evaluate("history.back()");
+    await waitFor("document.querySelector('.store-home') && Math.abs(scrollY - " + homePosition + ") < 2");
+    assert.equal(await evaluate(active), "Home");
+  }
+  assert.equal(await evaluate("requests.length"), 0);
+  console.log("PASS Homepage grid, next show, products, filtered shortcuts and history");
   for (const route of ["/inventory", "/shows"]) {
     const expected = route === "/inventory" ? "Inventory" : "Shows";
     const heading = expected === "Shows" ? "Upcoming Shows" : expected;
@@ -369,7 +475,7 @@ try {
   assert.equal(new Set(eventLinks.map(node => node.name.value)).size, 2);
   const rangeLink = showTree.nodes.find(node => node.role.value === "link" && node.name.value.startsWith("Midwest Trading"));
   assert.match(rangeLink.name.value, /[0-9]{4} to .+, [0-9]{4}$/);
-  console.log("PASS Upcoming Shows ordering, groups, responsive rows, optional fields and zero requests");
+  console.log("PASS Upcoming Shows ordering, groups, responsive rows, optional fields and isolated show responses");
   await call("Emulation.setDeviceMetricsOverride", {width:375, height:500, deviceScaleFactor:1, mobile:false});
   const showBack = "document.querySelector('.store-show-detail .store-back')";
   const showArticle = "document.querySelector('.store-show-detail article')";
@@ -410,7 +516,7 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('article time').length"), 1);
   assert.equal(await evaluate("document.querySelector('article h2').innerText"), "Lakeside Community Hall");
   const detailsText = await evaluate("document.querySelector('.store-show-detail article').innerText");
-  for (const field of ["Preview data", "9 AM to 3 PM local time", "Free admission", "Table 18", "east entrance", "Madison, WI 53703"]) {
+  for (const field of ["9 AM to 3 PM", "Free admission", "Table 18", "east entrance", "Madison, WI 53703"]) {
     assert.ok(detailsText.includes(field), "Expected show information: " + field);
   }
   const destinations = await evaluate("[...document.querySelectorAll('article a')].map(a=>[a.innerText,a.href,a.target,a.rel])");
@@ -554,7 +660,8 @@ try {
   };
   const expectCount = async n => waitFor(results + ".startsWith('" + n + " product')");
   const initial = await evaluate(titles);
-  for (const query of ["Pok\u00e9mon 151", "Scarlet and Violet 151", "Scarlet & Violet 151"]) {
+  const beforeFilters = await evaluate("catalogCalls.length");
+  for (const query of ["Japanese 151", "Scarlet and Violet 151", "Scarlet & Violet 151"]) {
     await evaluate(searchInput + ".focus()");
     await call("Input.insertText", {text:query});
     await expectCount(1);
@@ -562,6 +669,7 @@ try {
     await evaluate("document.querySelector('.store-search button').click()");
     await expectCount(12);
   }
+  assert.equal(await evaluate("catalogCalls.length"), beforeFilters);
   const statuses = "[...document.querySelectorAll('.store-availability')].map(el => el.textContent)";
   assert.deepEqual(await evaluate(statuses + ".slice(-2)"), ["Sold out", "Sold out"]);
   assert.equal(await evaluate("document.querySelector('.store-grid h2 + span').innerText"), "Japanese " + String.fromCharCode(183) + " Booster box");
@@ -579,10 +687,10 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.store-categories button').length"), 6);
   assert.equal(await evaluate("document.querySelector('.store-results button')"), null);
   await evaluate(searchInput + ".focus()");
-  for (const text of ["  eeVee ", "  CHINESE   pack "]) await call("Input.insertText", {text});
+  for (const text of ["  GeM ", "  CHINESE   pack "]) await call("Input.insertText", {text});
   await expectCount(1);
   assert.deepEqual(await evaluate(titles), ["Gem Pack Vol. 2"]);
-  assert.equal(await evaluate("new URLSearchParams(location.search).get('q').trim()"), "eeVee   CHINESE   pack");
+  assert.equal(await evaluate("new URLSearchParams(location.search).get('q').trim()"), "GeM   CHINESE   pack");
   await evaluate("history.back()");
   await expectCount(12);
   await evaluate("history.forward()");
@@ -656,9 +764,9 @@ try {
   assert.equal(await evaluate("document.querySelector('.store-results button')"), null);
   assert.equal(await evaluate("requests.length"), 0);
   console.log("PASS Inventory search, categories, combined filters, stock, sorting, keyboard, history and refresh");
-  console.log("PASS Inventory layout using isolated products and zero API requests");
+  console.log("PASS Inventory layout with isolated public API responses and no private requests");
   await evaluate("document.querySelector('nav a').click()");
-  await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+  await waitFor("location.pathname === '/' && document.querySelector('.store-home')");
   await call("Emulation.setDeviceMetricsOverride", {width:375, height:680, deviceScaleFactor:1, mobile:false});
   await evaluate("history.replaceState({}, '', '/inventory?q=collection&type=Collection+box&language=English&stock=1&sort=price-asc'); dispatchEvent(new PopStateEvent('popstate'))");
   await expectCount(3);
@@ -715,6 +823,30 @@ try {
   await waitFor("window.ready && document.querySelector('.store-detail article')");
   await evaluate("document.querySelector('.store-back').click()");
   await restored();
+  for (const width of [375, 1024]) {
+    await call("Emulation.setDeviceMetricsOverride", {width, height:400, deviceScaleFactor:1, mobile:false});
+    await evaluate("scrollTo(0, 0)");
+    if (width < 640) {
+      await evaluate("document.querySelector('.public-menu-toggle').click()");
+      await waitFor(expanded + " === 'true'");
+    }
+    await evaluate("scrollTo(0, 120)");
+    await pause(80);
+    const gridY = await evaluate("scrollY");
+    assert.ok(gridY > 0);
+    await evaluate("document.querySelector('#public-navigation a[href$=shows]').click()");
+    await waitFor("document.querySelector('.store-shows') && scrollY === 0");
+    assert.equal(await evaluate(expanded), "false");
+    assert.equal(await evaluate(active), "Shows");
+    await evaluate("history.back()");
+    await waitFor("document.querySelector('.store-grid') && Math.abs(scrollY - " + gridY + ") < 2");
+    assert.equal(await evaluate("location.href"), listing);
+    assert.equal(await evaluate(active), "Inventory");
+    await evaluate("history.forward()");
+    await waitFor("document.querySelector('.store-shows') && scrollY === 0");
+    await evaluate("history.back()");
+    await waitFor("document.querySelector('.store-grid') && Math.abs(scrollY - " + gridY + ") < 2");
+  }
   await evaluate("document.querySelector('.store-product img').click()");
   await waitFor("document.querySelector('.store-detail article')");
   assert.equal(await evaluate("requests.length"), 0);
@@ -729,7 +861,7 @@ try {
       assert.equal(await evaluate("document.querySelector('.store-availability').innerText"), "Sold out");
       assert.equal(await evaluate("document.querySelectorAll('article section').length"), 0);
     } else if (slug === "gem-pack-vol-2") {
-      assert.equal(await evaluate("document.querySelectorAll('article dt').length"), 2);
+      assert.equal(await evaluate("document.querySelectorAll('article dt').length"), 0);
       assert.equal(await evaluate("document.querySelector('.store-availability').innerText"), "Low stock");
       await evaluate("document.querySelector('article img').dispatchEvent(new Event('error'))");
       await waitFor("document.querySelector('.store-product-image').innerText === 'Image unavailable'");
@@ -743,7 +875,7 @@ try {
   await expectCount(12);
   await evaluate("window.ready = false");
   await call("Page.navigate", {url:publicOrigin + "/inventory/white-flare"});
-  await waitFor("window.ready && document.querySelector('.store-back')");
+  await waitFor("window.ready && document.querySelector('.store-detail article')");
   await evaluate("document.querySelector('.store-back').focus()");
   await key("Enter", 13);
   await expectCount(12);
@@ -753,16 +885,111 @@ try {
   assert.equal(await evaluate("document.activeElement === " + searchInput), true);
   assert.equal(await evaluate("requests.length"), 0);
   console.log("PASS product links, history, scroll restoration, responsive details and missing products");
+  const openCatalogScenario = async (path, setup) => {
+    await evaluate("mount('none')");
+    await waitFor("!document.querySelector('#root .public-site')");
+    await evaluate("history.replaceState({}, '', " + JSON.stringify(path) + "); catalogCalls=[]; " + setup + "; mount('root')");
+  };
+  await openCatalogScenario("/", "window.originalRows=catalogRows; catalogRows=catalogRows.map(row=>({...row,featured:false}))");
+  await waitFor("document.querySelector('.store-home nav')");
+  assert.equal(await evaluate("document.querySelector('.store-home .store-grid')"), null);
+  await openCatalogScenario("/", "catalogRows=originalRows.map((row,i)=>({...row,featured:i>0}))");
+  await waitFor("document.querySelectorAll('.store-home .store-product').length===4");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.store-home .store-product a')].map(a=>a.pathname)"),
+    await evaluate("catalogRows.filter(row=>row.featured && row.availability!=='Sold out').slice(0,4).map(row=>'/inventory/'+row.slug)"));
+  await openCatalogScenario("/inventory", "catalogRows=[]; window.holdCatalog=true");
+  await waitFor("window.releaseCatalog && document.querySelector('main [role=status]')?.textContent.includes('Loading inventory')");
+  await evaluate("holdCatalog=false; releaseCatalog()");
+  await waitFor("document.querySelector('.store-inventory p')?.textContent.includes('No products')");
+  assert.deepEqual(await evaluate("catalogCalls"), ["/api/public/catalog"]);
+  await openCatalogScenario("/inventory", "window.catalogFailure=true");
+  await waitFor("document.querySelector('main [role=alert] button')");
+  await evaluate("catalogFailure=false; catalogRows=[{...originalRows[0],imageUrl:'https://example.invalid/secret',priceCents:0}]; document.querySelector('main [role=alert] button').click()");
+  await expectCount(1);
+  assert.equal(await evaluate("document.querySelector('.store-product strong').textContent"), "$0.00");
+  assert.equal(await evaluate("document.querySelector('.store-product-image').textContent"), "Image unavailable");
+  // Return from a different tab before the catalog's normal freshness window expires.
+  const revisit = () => evaluate("window.dispatchEvent(new Event('visibilitychange'))");
+  await evaluate("catalogRows=[{...catalogRows[0],priceCents:1625,availability:'Low stock'}]");
+  await revisit();
+  await waitFor("document.querySelector('.store-product strong')?.textContent === '$16.25'");
+  assert.equal(await evaluate("document.querySelector('.store-availability').textContent"), "Low stock");
+  await evaluate("catalogRows=[{...catalogRows[0],priceCents:1725}]; document.querySelector('.store-product a').click()");
+  await waitFor("document.querySelector('.store-detail article strong')?.textContent === '$17.25'");
+  await evaluate("history.back()");
+  await waitFor("document.querySelector('.store-product strong')?.textContent === '$17.25'");
+  assert.equal(await evaluate("document.querySelector('.store-availability').textContent"), "Low stock");
+  assert.equal(await evaluate("catalogCalls.filter(url=>url==='/api/public/catalog').length"), 3);
+  await evaluate("catalogRows=[]; document.querySelector('.store-product a').click()");
+  await waitFor("document.querySelector('.store-detail h1')?.innerText === 'Product Not Found'");
+  await evaluate("history.back()");
+  await waitFor("document.querySelector('.store-inventory p')?.textContent.includes('No products')");
+  await openCatalogScenario("/inventory/" + await evaluate("originalRows[0].slug"), "catalogFailure=true");
+  await waitFor("document.querySelector('.store-detail [role=alert] button')");
+  await evaluate("catalogFailure=false; catalogRows=originalRows; document.querySelector('.store-detail button').click()");
+  await waitFor("document.querySelector('.store-detail article')");
+  assert.equal(await evaluate("catalogCalls.length"), 2);
+  await evaluate("catalogRows=[]");
+  await revisit();
+  await waitFor("document.querySelector('.store-detail h1')?.innerText === 'Product Not Found'");
+  assert.equal(await evaluate("document.querySelector('.store-detail article')"), null);
+  await evaluate("catalogRows=originalRows");
+  await revisit();
+  await waitFor("document.querySelector('.store-detail article')");
+  // A missing detail removes its card. Re-publication must also restore the grid on Back.
+  await evaluate("document.querySelector('.store-back').click()");
+  await expectCount(12);
+  await evaluate("document.querySelector('.store-product a').click()");
+  await waitFor("document.querySelector('.store-detail article')");
+  await evaluate("catalogRows=catalogRows.slice(1)");
+  await revisit();
+  await waitFor("document.querySelector('.store-detail h1')?.innerText === 'Product Not Found'");
+  await evaluate("catalogRows=originalRows");
+  await revisit();
+  await waitFor("document.querySelector('.store-detail article')");
+  await evaluate("history.back()");
+  await expectCount(12);
+  console.log("PASS visibility return refreshes the current grid and rechecks hidden or republished details");
+  console.log("PASS catalog empty, unfeatured, price zero, unsafe image, unpublication, retry and detail states");
   await evaluate("document.querySelector('nav a').click()");
-  await waitFor("location.pathname === '/' && !document.querySelector('main h1')");
+  await waitFor("location.pathname === '/' && document.querySelector('.store-home')");
   await evaluate("mount('none')");
   await waitFor("!document.querySelector('#root .public-site')");
-  // Packaging placeholders are in-memory SVGs. No image endpoint is allowed.
-  const publicRequests = network.filter(url => !url.startsWith("data:image/svg+xml,"));
-  assert.deepEqual(publicRequests.filter(url => !url.startsWith(publicOrigin + "/") || url.includes("/api/")), []);
+  // Only the local mock derivative endpoint is allowed for synthetic images.
+  const publicRequests = network;
+  assert.deepEqual(publicRequests.filter(url => !url.startsWith(publicOrigin + "/") || (url.includes("/api/") && !url.startsWith(publicOrigin + "/api/public/catalog-images/"))), []);
+  await evaluate("mount('none')"); await pause(50);
+  await evaluate("window.calendarQA=true;mount('calendar')");
+  await waitFor("document.querySelector('.show-admin-menu summary')");
+  await evaluate("document.querySelector('.show-admin-menu summary').click(); click('Add Visit')");
+  await waitFor("document.querySelector('form details summary')");
+  await evaluate("document.querySelector('form details summary').click()");
+  assert.equal(await evaluate("document.querySelector('form details input').value"), "Recurring QA");
+  assert.equal(await evaluate("document.querySelector('form details input[type=checkbox]').checked"), false);
+  assert.equal(await evaluate("document.querySelector('form details').innerText.includes('Internal only')"), false);
+  await evaluate("document.querySelector('form details input[type=checkbox]').click(); click('Cancel'); window.calendarQA=false; mount('none'); requests=[]");
+  console.log("PASS Show Management visit form defaults and publication checkbox");
+  await pause(50);
   assert.equal(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gold')"), "");
   assert.equal(await evaluate("getComputedStyle(document.documentElement).fontSize"), adminRootSize);
   await call("Emulation.clearDeviceMetricsOverride");
+  await evaluate("window.sampleListing={id:7,internalName:'Admin box',displayName:'Box',shortDescription:null,publicPrice:null,expectedSalePrice:25,compareAtPrice:null,publicVisible:false,featured:false,stockStatus:'IN_STOCK',imageUrl:null}; mount('publishing')");
+  await waitFor("document.querySelector('.listing-readiness')");
+  await evaluate("click('Needs review')");
+  assert.match(await evaluate("document.querySelector('.listing-readiness').innerText"), /type/i);
+  await evaluate("change('.listing-metadata input:first-child', 'Booster box')");
+  await evaluate("change('.listing-metadata input:last-child', 'English')");
+  await evaluate("change('.public-listing-price input', '31')");
+  await waitFor("document.querySelector('.public-listing-price small').innerText.includes('31.00')");
+  await evaluate("change('.public-listing-price input', '')");
+  await waitFor("document.querySelector('.public-listing-price small').innerText.includes('25.00')");
+  await evaluate("document.querySelector('.public-listing-switch input').click()");
+  await evaluate("click('All Sellable')");
+  await evaluate("document.querySelector('.public-listing-footer .primary-button').click()");
+  await waitFor("window.listingWrite && document.querySelector('.public-listing-footer strong').innerText === '0'");
+  assert.equal(await evaluate("listingWrite.publicVisible && listingWrite.publicLanguage === 'English' && !('expectedSalePrice' in listingWrite)"), true);
+  await evaluate("mount('none'); requests=[]; window.sampleListing=null");
+  console.log("PASS Admin listing readiness, metadata, override and default price preview");
   await evaluate("history.replaceState({}, '', '/'); mount('reports')");
   console.log('PASS public navigation, keyboard, history and layout without API requests');
   await waitFor("document.querySelector('.report-metrics')");
@@ -771,7 +998,7 @@ try {
   assert.equal(await count("/api/inventory"), 1);
   await evaluate("holdPerformance = true; change('.report-filters select', 'month')");
   await waitFor("pending.length === 1");
-  await evaluate("change('.report-filters select', 'year')");
+  await evaluate("change('.report-filters select', 'lastMonth')");
   await waitFor("pending.length === 2");
   assert.equal(await evaluate("requests.filter(r=>r.url.startsWith('/api/reports/performance'))[1].signal.aborted"), true);
   await evaluate("pending[1](222)");
@@ -838,11 +1065,48 @@ try {
   await evaluate("mountManager()");
   await waitFor("document.querySelector('#editor .site-manager-preview-link') && requests.some(r => r.url === '/api/site')");
   assert.equal(await evaluate("document.querySelector('#editor .site-manager-preview-link').pathname"), "/");
-  await evaluate("[...document.querySelectorAll('#editor .site-manager-tabs button')].find(b=>b.textContent==='Products').click()");
-  await waitFor("document.querySelector('#editor .storefront-launch-card button:disabled')?.textContent.includes('Preview Inventory')");
-  assert.equal(await evaluate("document.querySelectorAll('#editor .storefront-launch-card button:enabled').length"), 2);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#editor .site-manager-tabs button')].map(b=>b.textContent)"),
+    ["Homepage", "Products", "Shows"]);
+  await waitFor("document.querySelector('#editor .site-manager-panel').innerText.includes('Fixture Hall')");
+  assert.equal(await evaluate("document.querySelectorAll('#editor .site-manager-panel :is(input,textarea,select,button)').length"), 0);
+  await evaluate("click('Products', document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor .storefront-launch-card')");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#editor .storefront-launch-card button')].map(b=>b.innerText)"),
+    ["Open Product Listings", "Bulk Upload Images"]);
+  await evaluate("window.managerVisits=[]; click('Shows', document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor select')?.options.length === 2");
+  await evaluate("change('#editor select','17')");
+  await waitFor("document.querySelector('#editor form details[open]')");
+  assert.equal(await evaluate("document.querySelector('#editor form details input').value"), "");
+  await evaluate("change('#editor form input[type=date]', '2099-02-01');change('#editor form details input','Public Weekend')");
+  await evaluate("document.querySelector('#editor form input[type=checkbox]').click();click('Preview',document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor .calendar-preview h1')?.textContent === 'Public Weekend'");
+  assert.equal(await evaluate("document.querySelector('#editor .calendar-preview').innerText.includes('Fixture Hall')"), false);
+  await evaluate("click('Save Visit',document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor .calendar-row')?.innerText.includes('Published')");
+  await evaluate("click('Edit',document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor form input[type=checkbox]')?.checked");
+  await evaluate("document.querySelector('#editor form input[type=checkbox]').click();click('Save Visit',document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor .calendar-row')?.innerText.includes('Hidden')");
+  assert.equal(await evaluate("managerVisits.length"), 1);
+  assert.equal(await evaluate("'notes' in visitEdit"), false);
+  await evaluate("managerVisits[0].status='FINALIZED'; managerVisits[0].finalizedAt='2099-02-01'; managerVisits[0].notes='Private'; changed('shows')");
+  await waitFor("document.querySelector('#editor .calendar-row')");
+  await pause(150);
+  await evaluate("click('Edit',document.querySelector('#editor'))");
+  await waitFor("document.querySelector('#editor form input[type=date]')?.disabled");
+  await evaluate("click('Save Visit',document.querySelector('#editor'))");
+  await waitFor("window.lockedPayload && document.querySelector('#editor .calendar-row')");
+  assert.equal(await evaluate("'visitDate' in lockedPayload || 'notes' in lockedPayload || 'status' in lockedPayload"), false);
+  await evaluate("document.querySelector('#editor .calendar-secondary summary').click();document.querySelector('#editor .storefront-show-card summary').click()");
+  await evaluate("click('Save Defaults', document.querySelector('#editor'))");
+  await waitFor("window.showUpdate && document.querySelector('#editor .site-manager-notice')");
+  assert.deepEqual(await evaluate("window.showUpdate"), {publicVisible:false,venue:"Hall",location:"Madison",boothInfo:"Table 2",publicNote:null});
+  await evaluate("click('Homepage', document.querySelector('#editor'))");
   assert.equal(await evaluate("requests.some(r => r.url.startsWith('/api/public/'))"), false);
-  console.log('PASS Manager links, listing and bulk image controls');
+  await waitFor("document.querySelector('#editor .site-manager-summary')");
+  assert.equal(await evaluate("requests.some(r => r.url === '/api/site/settings')"), false);
+  console.log('PASS Read-only homepage summary, product tools and show publication');
   for (const [kind, selector] of [['announcements', 'article h3'], ['news', 'article h1']]) {
     await evaluate("mountEditor(" + JSON.stringify(kind) + ")");
     await waitFor("document.querySelector('#editor .public-editorial-preview " + selector + "')");

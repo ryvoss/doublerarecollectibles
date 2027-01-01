@@ -1,0 +1,71 @@
+.public-site .store-home {
+  container-type: inline-size;
+  padding-bottom: var(--space-6);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.public-site main .store-home h1 {
+  padding-block: var(--space-4) var(--space-1);
+  color: var(--text);
+  font-size: 1.5rem;
+}
+
+.store-home p,
+.store-home ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.store-home section {
+  margin-top: var(--space-4);
+  border-top: var(--hairline);
+}
+
+.store-home-heading,
+.store-home nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.store-home-heading {
+  justify-content: space-between;
+  column-gap: var(--space-2);
+}
+
+.public-site .store-home h2 {
+  color: var(--text);
+  font-size: clamp(1rem, 4.5cqi, 1.125rem);
+  padding-block: var(--space-2);
+}
+
+.store-home :is(.store-home-heading, nav) a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 0.875rem;
+  color: var(--gold);
+  text-underline-offset: 0.25em;
+}
+
+.store-home .store-next-show {
+  padding: var(--space-3) var(--space-4);
+}
+
+.store-home .store-home-preview {
+  font-size: 0.8125rem;
+  margin-bottom: var(--space-2);
+}
+
+.store-home .store-product {
+  margin-bottom: 0;
+}
+
+@container (min-width: 42rem) {
+  .store-home .store-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

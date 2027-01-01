@@ -1,30 +1,5 @@
-export type StorefrontShow = {
-  id: string;
-  slug: string;
-  name: string;
-  // Inclusive Chicago calendar days (YYYY-MM-DD), not UTC event timestamps.
-  start: string;
-  end?: string;
-  city?: string;
-  state?: string;
-  hours?: string;
-  venue?: string;
-  street?: string;
-  postalCode?: string;
-  admission?: string;
-  website?: string;
-  booth?: string;
-  notes?: string;
-};
-
-const businessDay = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit",
-});
-
-export function chicagoDay(now: Date) {
-  const parts = Object.fromEntries(businessDay.formatToParts(now).map(part => [part.type, part.value]));
-  return [parts.year, parts.month, parts.day].join("-");
-}
+import type { StorefrontShow } from "../../shared/publicShows";
+export { chicagoDay, type StorefrontShow } from "../../shared/publicShows";
 
 // Calendar keys are already local dates. UTC formatting preserves the printed day.
 const month = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });

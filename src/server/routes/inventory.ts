@@ -30,12 +30,10 @@ router.patch("/:productId/expected-sale-price", async (req, res) => {
     if (!product || product.type !== "SEALED") return res.status(404).json({ error: "Product unavailable." });
     const current = product.expectedSalePrice === null ? null : Number(product.expectedSalePrice);
     if (current !== expectedSalePrice) {
-      // Pin the legacy display price once. A previously blank listing must also stay blank.
-      const pin = product.publicPrice === null && product.useExpectedPriceFallback;
       const result = await prisma.product.updateMany({
         where: { id: productId, type: "SEALED", expectedSalePrice: previousPrice,
           publicPrice: product.publicPrice, useExpectedPriceFallback: product.useExpectedPriceFallback },
-        data: { expectedSalePrice, useExpectedPriceFallback: false, ...(pin ? { publicPrice: product.expectedSalePrice } : {}) },
+        data: { expectedSalePrice },
       });
       if (!result.count) return res.status(409).json({ error: "Price changed elsewhere. Refresh and retry." });
     }

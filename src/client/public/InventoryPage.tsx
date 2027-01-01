@@ -1,11 +1,11 @@
 import type { MouseEvent } from "react";
 import { useEffect, useRef } from "react";
 import ProductCard from "./ProductCard";
-import { browseInventory, categoryLabel, sortOptions } from "./inventoryBrowse";
-import { products } from "./inventoryFixtures";
+import { browseInventory, categoryLabel, sortOptions, type InventoryProduct } from "./inventoryBrowse";
 import "./InventoryPage.css";
 
 type InventoryProps = {
+  products: readonly InventoryProduct[];
   search: string;
   onNavigate: (path: string, replace?: boolean) => void;
 };
@@ -14,16 +14,16 @@ export default function InventoryPage(props: InventoryProps) {
   return (
     <div className="store-inventory">
       <h1>Inventory</h1>
-      {products.length ? (
+      {props.products.length ? (
         <InventoryBrowser {...props} />
       ) : (
-        <p>Inventory listings are not available yet.</p>
+        <p>No products are currently listed.</p>
       )}
     </div>
   );
 }
 
-function InventoryBrowser({ search, onNavigate }: InventoryProps) {
+function InventoryBrowser({ search, onNavigate, products }: InventoryProps) {
   const input = useRef<HTMLInputElement>(null);
   const lastEdit = useRef<string | null>(null);
   const categoriesRef = useRef<HTMLElement>(null);
@@ -32,9 +32,14 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
   const filtered = Boolean(query.trim() || category || language || inStock);
 
   useEffect(() => {
-    // A restored category may be beyond the phone's visible strip.
-    categoriesRef.current?.querySelector('[aria-pressed="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const strip = categoriesRef.current;
+    const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!strip || !selected) return;
+    const bounds = strip.getBoundingClientRect();
+    const button = selected.getBoundingClientRect();
+    // Reveal the category horizontally without undoing document scroll restoration.
+    if (button.left < bounds.left) strip.scrollLeft += button.left - bounds.left;
+    else if (button.right > bounds.right) strip.scrollLeft += button.right - bounds.right;
   }, [category]);
 
   function change(values: Record<string, string>, replace = false) {
@@ -51,7 +56,6 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const inventoryReturn = "/inventory" + search;
-    history.replaceState({ ...history.state, inventoryScroll: window.scrollY }, "");
     onNavigate(event.currentTarget.pathname);
     history.replaceState({ ...history.state, inventoryReturn }, "");
   }
@@ -73,7 +77,7 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
           ref={input}
           type="search"
           aria-label="Search inventory"
-          placeholder="Search name, set, type, language"
+          placeholder="Search name, type, language"
           value={query}
           onBlur={() => { lastEdit.current = null; }}
           onKeyDown={event => {
@@ -122,13 +126,13 @@ function InventoryBrowser({ search, onNavigate }: InventoryProps) {
       </div>
       <div className="store-results">
         <p role="status">
-          {matches.length} {matches.length === 1 ? "product" : "products"} &middot; Preview data
+          {matches.length} {matches.length === 1 ? "product" : "products"}
         </p>
         {filtered && <button type="button" onClick={reset}>Clear Filters</button>}
       </div>
       {matches.length ? (
         <ul className="store-grid">
-          {matches.map(product => <ProductCard key={product.id} product={product} onOpen={openProduct} />)}
+          {matches.map(product => <ProductCard key={product.slug} product={product} onOpen={openProduct} />)}
         </ul>
       ) : (
         <p className="store-no-matches">No products match your selection. Try a different search or clear the filters.</p>

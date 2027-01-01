@@ -1,3 +1,4 @@
+import { createPublicCatalogRouter } from "../routes/publicCatalog";
 import { createAdminMediaRouter } from "../routes/adminMedia";
 import { createBusinessIntelligenceHandler } from "../reporting/businessIntelligenceHandler";
 import { createAccountingRouter } from "../routes/accounting";
@@ -52,6 +53,9 @@ app.disable("x-powered-by");
 app.use(securityHeaders(true));
 app.use(permissionsPolicy);
 blockRetiredStorefront(app, noStore);
+app.use("/api/public", createPublicCatalogRouter(async () => [], {
+  async readProductImage() { throw new Error("No image assigned"); },
+}));
 app.use(express.json({ limit: "256kb", strict: true }));
 app.use(session({
   name: sessionCookieName(false),
@@ -171,6 +175,18 @@ async function csrf(agent: ReturnType<typeof request.agent>) {
   assert.equal(typeof response.body.csrfToken, "string");
   return response.body.csrfToken as string;
 }
+
+test("anonymous catalog is isolated from admin sessions and protected resources", async () => {
+  const response = await request(app).get("/api/public/catalog").expect(200, { products: [] })
+    .expect("Cache-Control", /no-store/).expect("RateLimit", /240/);
+  assert.equal(response.headers["set-cookie"], undefined);
+  await request(app).get("/api/public/catalog-images/demo/" + "1".repeat(64) + ".webp")
+    .expect(404).expect("RateLimit", /600/);
+  await request(app).get("/api/products/public-listings").expect(401);
+  await request(app).get("/api/public/catalogue").expect(401);
+  await request(app).get("/api/public/catalog-images").expect(404);
+  await request(app).patch("/api/public/catalog").expect(405);
+});
 
 test("retired storefront requests end before sessions, queries and mail", async () => {
   await request(app).get("/api/health").expect(200);

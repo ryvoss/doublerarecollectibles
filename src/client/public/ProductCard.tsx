@@ -7,11 +7,11 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" 
 type ProductProps = { product: InventoryProduct };
 
 export function ProductImage({ product }: ProductProps) {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <div className="store-product-image">
-      {product.image && !failed
-        ? <img src={product.image} alt="" onError={() => setFailed(true)} />
+      {product.imageUrl && failed !== product.imageUrl
+        ? <img src={product.imageUrl} alt="" onError={() => setFailed(product.imageUrl)} />
         : "Image unavailable"}
     </div>
   );
@@ -28,12 +28,12 @@ export function ProductPrice({ product }: ProductProps) {
   );
 }
 
-export default function ProductCard({ product, onOpen }: ProductProps & { onOpen: MouseEventHandler<HTMLAnchorElement> }) {
+export default function ProductCard({ product, onOpen, heading: Heading = "h2" }: ProductProps & { heading?: "h2" | "h3"; onOpen: MouseEventHandler<HTMLAnchorElement> }) {
   return (
     <li className="store-product">
       <a id={"product-" + product.slug} href={"/inventory/" + product.slug} onClick={onOpen}>
         <ProductImage product={product} />
-        <h2>{product.name}</h2>
+        <Heading>{product.name}</Heading>
         <span>{product.language} &middot; {product.type}</span>
         <ProductPrice product={product} />
       </a>

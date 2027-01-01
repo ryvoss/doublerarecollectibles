@@ -47,6 +47,26 @@ No Railway CLI command, local database connection, copied password, or SSH tunne
 
 The migration pre-deploy command uses `prisma migrate deploy`, which applies the committed migrations in `prisma/migrations`. It does not create development migrations, seed data, reset data, or recreate the database. The separate auth hook can create only the first `AdminUser`, and only with the explicit one-time variables documented below.
 
+## Storefront release gates
+
+An existing service needs the entire release source, not just railway.json. Verify that the intended revision includes the four directories below, prisma/schema.prisma, the migration lock, both npm manifests, Prisma and TypeScript configuration, Vite and Railway configuration, index.html, public assets, application source, scripts/verify-database-identity.mjs and scripts/bootstrap-admin.ts. Generated Prisma files come from the build. Never upload a raw developer workspace containing local env files, TEST credentials, recovery copies, database clusters, logs, tests or private media. Use a clean release root outside dot-prefixed folders. Express can return 500 for the SPA fallback under a hidden parent even when health passes.
+
+### Ordered migration review
+
+1. **20261231000000_admin_inventory_publishing** adds nullable public slug, type and language, unique non-null slugs and false sold-out and image-approval defaults. Existing visibility and pricing stay intact. Verify product eligibility before opening traffic.
+2. **20261231194903_test** is already in TEST history. Keep its exact name and bytes. It is schema reconciliation, not fixture data. It removes the homepageSections database default, converts admin_session.sess from JSON to JSONB and temporarily changes four financial delete rules from RESTRICT to SET NULL. Check session JSON casts and lock duration on the target restore. Keep all writers stopped until the last step succeeds. This migration alone is unsafe for release.
+3. **20270101000000_show_visit_customer_details** adds visit presentation fields and copies the recurring name, venue, location, booth, public note and visibility to existing visits. Review inherited names and visibility, including historical direct links. Hide unwanted occurrences before release. Operational notes are excluded.
+4. **20270101010000_restore_financial_delete_restrictions** atomically restores the previous RESTRICT rules on the three FundEntry references and OrderCorrectionChange.orderLineId. Prisma explicitly declares them. This prevents future deletion of referenced parents. It cannot reconstruct links already cleared by earlier deletes. Reconcile any suspect history with backups.
+
+The local rehearsal restored a private PostgreSQL 17 TEST dump at migration 12, advanced it to the prior 34-migration baseline and then deployed the four migrations above. All original columns matched across 36 tables, including 13 products, with a synthetic session and visible and hidden visits. All four constraints were validated and restrictive. Prisma reported no schema difference. A repeat deploy applied nothing. This checks the migration sequence, not target traffic, size or historical data quality.
+
+### Operator sequence
+
+1. Verify the intended environment, private database identity, checksum history and pending migrations. Compare the target's finished _prisma_migrations entries to the exact release files. Stop on missing, failed or divergent history. Rehearse on a private restored backup of the intended target. Check the four constraints, customer visibility and session conversion. Confirm a tested restore point and rollback release.
+2. Confirm the variables above, supported Node runtime, lockfile installation with build dependencies, private S3 objects and HTTPS domain. Keep all ADMIN_BOOTSTRAP_* variables absent for an existing account. Pause public traffic and stop writers including prior service instances, workers and scheduled jobs before migration. Railway pre-deploy alone does not stop the previous instance.
+3. Once approved, run the configured Railway sequence above exactly once. Keep traffic closed on failure. Check migration status and all four validated delete rules before reopening. If migration fails, inspect which statements completed before attempting recovery. Restore the verified backup with the prior matching application if rollback is needed. Do not use reset, seed or blind retries.
+4. Check health, direct page refreshes, catalog, approved media, published calendar, anonymous admin denial, authenticated sign-in and private records. Review inherited publications and any session loss before resuming traffic. Monitor health, logs and connection usage after reopening.
+
 ## PostgreSQL and data safety
 
 Attach a standard Railway PostgreSQL service and configure both database variables as Railway references:
@@ -85,7 +105,7 @@ Existing local images are not migrated automatically. To migrate later, upload e
 
 ## Admin authentication
 
-The placeholder and `/api/health` remain public. Login and session checks retain their existing rules. `/admin`, `/admin/*`, and all other `/api/*` business routes require an active ADMIN session. Production sessions are stored in PostgreSQL and use the Secure, HttpOnly, SameSite=Strict, host-only `__Host-drc_session` cookie. Railway TLS terminates one proxy hop before Express; production therefore trusts exactly one proxy hop so secure cookies work without trusting arbitrary forwarding chains.
+The storefront, built assets and `/api/health` are public. Anonymous business reads are limited to GET/HEAD under `/api/public/catalog`, approved `/api/public/catalog-images/:slug/:revision` and `/api/public/shows` including published visit details. See [Phase 9](docs/storefront-rebuild.md#phase-9---mvp-launch-checklist) before release. Login and session checks retain their existing rules. Protected admin pages and business APIs require an active ADMIN session. Production sessions are stored in PostgreSQL and use the Secure, HttpOnly, SameSite=Strict, host-only `__Host-drc_session` cookie. Railway TLS terminates one proxy hop before Express; production therefore trusts exactly one proxy hop so secure cookies work without trusting arbitrary forwarding chains.
 
 Before the first login, create the only initial owner account through the existing Railway pre-deploy hook. Temporarily add these secret variables to the normal application service:
 

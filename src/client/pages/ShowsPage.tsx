@@ -1,3 +1,6 @@
+import { chicagoDay, publicOccurrence } from "../../shared/publicShows";
+import { EventInformation } from "../public/ShowDetailPage";
+import { visitDefaults, type VisitPublication } from "../../shared/showPublication";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminKey, adminQuery } from "../queries/adminQueries";
 import { useAdminInvalidation } from "../queries/queryClient";
@@ -7,8 +10,8 @@ import { controlStyle } from "../components/uiStyles";
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
-type Visit = {id: number; visitDate: string; status: string; finalizedAt: string | null; notes: string | null};
-type Show = {id: number; name: string; active: boolean; notes: string | null; visits: Visit[]};
+export type Visit = { [K in keyof VisitPublication]: K extends "publicVisible" ? boolean : string | null } & {id: number; visitDate: string; status: string; finalizedAt: string | null; notes: string | null};
+export type Show = Parameters<typeof visitDefaults>[0] & {id: number; active: boolean; notes: string | null; visits: Visit[]};
 type VisitDetail = Visit & {
   show: {name: string};
   sales: {id: number; saleNumber: string; saleDate: string; paymentMethod: string;
@@ -114,13 +117,14 @@ export default function ShowsPage() {
             <div className="expandable-row" onClick={(event) => {
               if (!(event.target as HTMLElement).closest("button, a, input, select, summary, details")) setSelectedVisit(selectedVisit === visit.id ? null : visit.id);
             }} style={{display: "flex", justifyContent: "space-between", alignItems: "center", gap: "14px", flexWrap: "wrap"}}>
-              <div><strong>{visit.visitDate.slice(0, 10)}</strong><span className={visit.finalizedAt ? "orders-status is-finalized" : "orders-status is-draft"}> · {visit.finalizedAt ? "Finalized" : "Open for sales"}</span>{visit.notes && <p>{visit.notes}</p>}</div>
+              <div><strong>{visit.visitDate.slice(0, 10)}{visit.endDate && " to " + visit.endDate.slice(0, 10)}</strong> / {visit.publicVisible ? "Published" : "Hidden"} <span className={visit.finalizedAt ? "orders-status is-finalized" : "orders-status is-draft"}> · {visit.finalizedAt ? "Finalized" : "Open for sales"}</span>{visit.notes && <p>{visit.notes}</p>}</div>
               <button type="button" style={controlStyle} aria-expanded={selectedVisit === visit.id} aria-controls={`visit-${visit.id}`} onClick={() => setSelectedVisit(selectedVisit === visit.id ? null : visit.id)}>{selectedVisit === visit.id ? "Show Details \u25be" : "Show Details \u25b8"}</button>
+              {visit.status !== "PLANNED" && <button type="button" style={controlStyle} disabled={working || form !== null} onClick={() => openForm(show, false, visit)}>Customer-Facing Details</button>}
               {!visit.finalizedAt && <details className="show-admin-menu"><summary aria-label="Visit actions">&hellip;</summary><div>
-                <button type="button" style={controlStyle} disabled={working || form !== null} onClick={() => openForm(show, false, visit)}>Edit Visit</button>
+                {visit.status === "PLANNED" && <button type="button" style={controlStyle} disabled={working || form !== null} onClick={() => openForm(show, false, visit)}>Edit Visit</button>}
                 <button type="button" style={controlStyle} disabled={working || form !== null} onClick={() => {
                   if (window.confirm(`Finalize ${show.name} on ${visit.visitDate.slice(0, 10)}? This locks the visit and prevents additional sales.`)) {
-                    void updateStatus(`visits/${visit.id}/finalize`, {}, "Visit finalized. Further edits and sales are blocked.");
+                    void updateStatus(`visits/${visit.id}/finalize`, {}, "Visit finalized. Sales and operational details are locked.");
                   }
                 }}>Finalize Visit</button>
               </div></details>}
@@ -165,8 +169,36 @@ function SummaryValue({label, value}: {label: string; value: string}) {
   return <div><dt style={{fontSize: "11px", color: "#898a91"}}>{label}</dt><dd style={{margin: "3px 0 0", color: "#e5e5e7", fontSize: "16px", fontWeight: 650, fontVariantNumeric: "tabular-nums"}}>{value}</dd></div>;
 }
 
-function ShowForm({show, editShow, visit, onCancel, onSaved}: {show?: Show; editShow: boolean; visit?: Visit; onCancel: () => void; onSaved: (showId: number) => void}) {
+const customerFields = [
+  ["publicName", "Public show name", 200], ["endDate", "End date (blank for one day)", undefined],
+  ["eventHours", "Event hours (local time)", 250], ["venue", "Venue", 160],
+  ["address", "Full address including city, state and ZIP", 400], ["admission", "Admission", 250],
+  ["officialUrl", "Official event URL", 2048], ["boothInfo", "Table / booth number", 120],
+] as const;
+
+export function ShowPreview({visit}: {visit: Parameters<typeof publicOccurrence>[0]}) {
+  return <div className="store-show-detail calendar-preview">
+    <EventInformation show={publicOccurrence(visit)} today={chicagoDay(new Date())} preview />
+  </div>;
+}
+
+export function ShowForm({show, editShow, visit, onCancel, onSaved, storefront = false}: {storefront?: boolean; show?: Show; editShow: boolean; visit?: Visit; onCancel: () => void; onSaved: (showId: number) => void}) {
   const isVisit = !!show && !editShow;
+  const locked = !!visit && (visit.status !== "PLANNED" || !!visit.finalizedAt);
+  const [preview, setPreview] = useState(false);
+  const [details, setDetails] = useState(() => {
+    if (!show || editShow) return null;
+    const fields = visitDefaults(show);
+    if (storefront && !visit) fields.publicName = "";
+    if (visit) {
+      fields.publicVisible = visit.publicVisible;
+      for (const key of Object.keys(fields) as (keyof VisitPublication)[]) {
+        if (key !== "publicVisible") fields[key] = visit[key] ?? "";
+      }
+      fields.endDate = fields.endDate.slice(0, 10);
+    }
+    return fields;
+  });
   const [name, setName] = useState(editShow ? show?.name ?? "" : "");
   const [date, setDate] = useState(() => {
     if (visit) return visit.visitDate.slice(0, 10);
@@ -181,14 +213,19 @@ function ShowForm({show, editShow, visit, onCancel, onSaved}: {show?: Show; edit
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
+    if (details && ((details.publicVisible && !details.publicName.trim()) || (details.endDate && details.endDate < date))) {
+      event.currentTarget.querySelector("details")?.setAttribute("open", "");
+      setError(details.endDate && details.endDate < date ? "End date must be on or after the start." : "Enter a public show name before publishing.");
+      return;
+    }
     if (isVisit ? !date : !name.trim()) {setError(isVisit ? "Enter a visit date." : "Enter a show name."); return;}
     submitting.current = true; setSaving(true); setError(null);
     try {
-      const endpoint = visit ? `/api/shows/visits/${visit.id}` : editShow ? `/api/shows/${show?.id}` : show ? `/api/shows/${show.id}/visits` : "/api/shows";
+      const endpoint = visit ? `/api/shows/visits/${visit.id}${locked ? "/customer-details" : ""}` : editShow ? `/api/shows/${show?.id}` : show ? `/api/shows/${show.id}/visits` : "/api/shows";
       const response = await adminFetch(endpoint, {
         method: visit || editShow ? "PATCH" : "POST", headers: {"Content-Type": "application/json"},
         // Only event metadata is entered here; no Singles or Funds balances.
-        body: JSON.stringify(isVisit ? {visitDate: date, notes: notes.trim() || null} : {name: name.trim(), notes: notes.trim() || null}),
+        body: JSON.stringify(locked ? details : isVisit ? {customerDetails: details, visitDate: date, ...(storefront ? {} : { notes: notes.trim() || null })} : {name: name.trim(), notes: notes.trim() || null}),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error ?? "Could not save the show or visit.");
@@ -202,13 +239,35 @@ function ShowForm({show, editShow, visit, onCancel, onSaved}: {show?: Show; edit
 
   return <section className="panel" style={{padding: "20px", marginBottom: "20px"}}>
     <h3>{visit ? `Edit Visit — ${show?.name}` : editShow ? "Edit Show" : show ? `Add Visit — ${show.name}` : "Add Recurring Show"}</h3>
-    {visit && <p style={{color: "#898a91", fontSize: "12px"}}>Changing the visit date does not change dates recorded on existing sales.</p>}
-    <form onSubmit={submit}><fieldset disabled={saving} style={{border: 0, margin: 0, padding: 0}}>
+    {storefront && locked && <p>Only customer-facing details can be changed for this visit.</p>}
+    {visit && !locked && <p style={{color: "#898a91", fontSize: "12px"}}>Changing the visit date does not change dates recorded on existing sales.</p>}
+    <form onSubmit={submit} onInvalid={event => event.target instanceof Element && event.target.closest("details")?.setAttribute("open", "")}><fieldset disabled={saving} style={{border: 0, margin: 0, padding: 0}}>
       <div style={{display: "grid", gap: "14px"}}>
-        {isVisit ? <Field label="Visit Date"><input type="date" required style={controlStyle} value={date} onChange={(event) => setDate(event.target.value)} /></Field> :
+        {isVisit ? <Field label="Visit Date (start)"><input disabled={locked} type="date" required style={controlStyle} value={date} onChange={(event) => setDate(event.target.value)} /></Field> :
           <Field label="Show Name"><input required style={controlStyle} value={name} onChange={(event) => setName(event.target.value)} placeholder="St. Louis Card Show" /></Field>}
-        <Field label="Notes (optional)"><textarea rows={2} style={controlStyle} value={notes} onChange={(event) => setNotes(event.target.value)} /></Field>
+        {!locked && (!storefront || !isVisit) && <Field label="Internal notes (optional)"><textarea rows={2} style={controlStyle} value={notes} onChange={(event) => setNotes(event.target.value)} /></Field>}
+        {details && <details open={storefront || locked || undefined} style={{borderTop: "1px solid #303137", paddingTop: 10}}>
+          <summary style={{cursor: "pointer", fontSize: 14}}>Customer-Facing Details / {details.publicVisible ? "Published" : "Hidden"}</summary>
+          <div style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: 10, marginTop: 10}}>
+            {customerFields.map(([key, label, max]) => <Field key={key} label={label}>
+              <input style={controlStyle} type={key === "endDate" ? "date" : key === "officialUrl" ? "url" : "text"}
+                min={key === "endDate" ? date : undefined} maxLength={max}
+                value={details[key]} onChange={event => setDetails({...details, [key]: event.target.value})} />
+            </Field>)}
+            <Field label="Public notes"><textarea style={controlStyle} rows={2} maxLength={500} value={details.publicNote}
+              onChange={event => setDetails({...details, publicNote: event.target.value})} /></Field>
+          </div>
+          <label style={{display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginTop: 10}}>
+            <input type="checkbox" checked={details.publicVisible} onChange={event => setDetails({...details, publicVisible: event.target.checked})} />
+            Publish this visit on the storefront
+          </label>
+        </details>}
       </div>
+      {storefront && details && <>
+        <button type="button" className="secondary-button" style={{marginTop: 12}} disabled={!date || !details.publicName.trim()}
+          onClick={() => setPreview(!preview)} aria-expanded={preview}>{preview ? "Close preview" : "Preview"}</button>
+        {preview && date && <ShowPreview visit={{...details, id: visit?.id ?? 0, visitDate: date}} />}
+      </>}
       {error && <p role="alert">{error}</p>}
       <div style={{display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px"}}>
         <button type="button" style={controlStyle} onClick={onCancel}>Cancel</button>

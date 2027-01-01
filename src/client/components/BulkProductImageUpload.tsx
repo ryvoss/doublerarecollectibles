@@ -66,7 +66,7 @@ export default function BulkProductImageUpload({ onClose, onUploaded }: { onClos
   const client = useQueryClient();
   const listing = adminQuery.listings();
   const query = useQuery(listing);
-  const products = query.data ?? [];
+  const products = useMemo(() => query.data ?? [], [query.data]);
   const loadingProducts = query.isPending;
   const [files, setFiles] = useState<BatchImage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -190,7 +190,7 @@ export default function BulkProductImageUpload({ onClose, onUploaded }: { onClos
         if (!response.ok || !body?.imageUrl) throw new Error(body?.error ?? "The image could not be uploaded.");
 
         setConfirmedAdminData(client, listing.queryKey, current => current?.map(product =>
-          product.id === entry.productId ? { ...product, imageUrl: body.imageUrl ?? product.imageUrl } : product
+          product.id === entry.productId ? { ...product, publicImageApproved: false, imageUrl: body.imageUrl ?? product.imageUrl } : product
         ));
         setFiles((current) => current.map((candidate) => candidate.id === entry.id ? { ...candidate, uploadState: "SUCCESS", uploadError: null } : candidate));
       });

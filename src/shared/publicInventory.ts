@@ -26,6 +26,11 @@ export function publicAvailabilityForUnits(
 export type AdminPublicListingItem = {
   id: number;
   internalName: string;
+  publicSlug: string | null;
+  publicType: string | null;
+  publicLanguage: string | null;
+  showWhenSoldOut: boolean;
+  publicImageApproved: boolean;
   displayName: string | null;
   shortDescription: string | null;
   imageUrl: string | null;
@@ -42,6 +47,11 @@ export type AdminPublicListingItem = {
 
 export type AdminPublicListingUpdate = {
   id: number;
+  publicType?: string | null;
+  publicLanguage?: string | null;
+  showWhenSoldOut?: boolean;
+  approvedImageUrl?: string | null;
+  useExpectedPriceFallback?: true;
   displayName?: string | null;
   shortDescription?: string | null;
   publicPrice?: number | null;
@@ -49,6 +59,45 @@ export type AdminPublicListingUpdate = {
   publicVisible?: boolean;
   featured?: boolean;
 };
+
+export type ListingState = {
+  publicPrice: number | null;
+  expectedSalePrice: number | null;
+  useExpectedPriceFallback?: boolean;
+  publicVisible: boolean;
+  featured: boolean;
+  displayName?: string | null;
+  publicType?: string | null;
+  publicLanguage?: string | null;
+};
+
+export function effectivePublicPrice(item: Pick<ListingState, "publicPrice" | "expectedSalePrice" | "useExpectedPriceFallback">) {
+  const value = item.publicPrice ?? (item.useExpectedPriceFallback === false ? null : item.expectedSalePrice);
+  return value !== null && isValidPublicMoney(value) ? value : null;
+}
+
+export function listingIssues(item: ListingState) {
+  const issues: string[] = [];
+  if (item.featured && !item.publicVisible) issues.push("Publish before featuring");
+  if (!item.displayName?.trim()) issues.push("Add a customer name");
+  if (!item.publicType?.trim()) issues.push("Set product type");
+  if (!item.publicLanguage?.trim()) issues.push("Set language");
+  if (effectivePublicPrice(item) === null) issues.push("Set a price");
+  return issues;
+}
+
+export function listingEligibility(item: ListingState & {
+  active: boolean;
+  sellable: boolean;
+  publicSlug: string | null;
+  showWhenSoldOut: boolean;
+  stockStatus: PublicInventoryAvailability;
+}) {
+  const available = item.stockStatus === "IN_STOCK" || item.stockStatus === "LOW_STOCK";
+  const eligible = item.active && item.sellable && item.publicVisible && Boolean(item.publicSlug)
+    && !listingIssues(item).length && (available || (item.stockStatus === "SOLD_OUT" && item.showWhenSoldOut));
+  return { eligible, featured: eligible && available && item.featured };
+}
 
 type PriceDropState = {
   publicPrice: number | null;

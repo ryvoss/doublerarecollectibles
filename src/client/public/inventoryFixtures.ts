@@ -1,5 +1,7 @@
 import type { InventoryProduct } from "./inventoryBrowse";
 
+type Fixture = Omit<InventoryProduct, "imageUrl" | "featured"> & { id: string; image: string | null };
+
 // Neutral stand-ins for packaging. All three have different intrinsic proportions.
 function packageImage(width: number, height: number) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
@@ -11,7 +13,7 @@ function packageImage(width: number, height: number) {
   return "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
-function previewProducts(): InventoryProduct[] {
+function previewProducts(): Fixture[] {
   const box = packageImage(160, 128);
   const pack = packageImage(100, 180);
   const set = packageImage(200, 94);
@@ -148,7 +150,5 @@ function previewProducts(): InventoryProduct[] {
   ];
 }
 
-export const products = import.meta.env.DEV
-  && (import.meta.env.MODE === "development" || import.meta.env.MODE === "test")
-  ? previewProducts()
-  : [];
+// Imported exclusively by the isolated browser harness.
+export const products = previewProducts();

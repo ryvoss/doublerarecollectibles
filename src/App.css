@@ -1809,6 +1809,11 @@ tbody > tr + tr { border-top: 1px solid var(--border); }
 .public-listing-row--head:hover { background: #181e21; }
 .public-listing-select { display: grid; place-items: center; cursor: pointer; }
 .public-listing-product { min-width: 0; }
+.public-listing-row .listing-readiness { display: block; margin-block: 4px; font-size: 11px; line-height: 1.4; color: var(--text); }
+.public-listing-row .listing-metadata { display: flex; gap: 6px; margin-block: 4px; }
+.public-listing-row .public-listing-description label { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.public-listing-row .public-listing-description input[type="checkbox"] { width: 16px; height: 16px; padding: 0; }
+.public-listing-row .public-listing-description label:first-child { display: grid; gap: 0; }
 .public-listing-product input, .public-listing-description input { width: 100%; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-input); color: var(--text); font-size: 11px; }
 .public-listing-product input::placeholder, .public-listing-description input::placeholder { color: #737b77; }
 .public-listing-product small { display: block; margin-top: 4px; overflow: hidden; color: var(--text-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }

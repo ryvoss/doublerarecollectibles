@@ -1,15 +1,8 @@
-export type InventoryProduct = {
-  id: string;
-  slug: string;
-  description?: string;
-  specifications?: Record<string, string>;
-  name: string;
-  language: string;
-  type: string;
+import type { CatalogProduct } from "../../shared/publicCatalog";
+
+export type InventoryProduct = CatalogProduct & {
   set?: string;
-  priceCents: number;
-  availability: "In stock" | "Low stock" | "Sold out";
-  image: string | null;
+  specifications?: Record<string, string>;
 };
 
 export function categoryLabel(type: string) {

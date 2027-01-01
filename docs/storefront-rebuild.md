@@ -1,5 +1,123 @@
 # Double Rare Collectibles — Storefront rebuild
 
+## Phase 7.6 | Publishing verification
+
+The recovered TEST source on loopback port 55473 was identity-checked and read-only. Its two published listings remained $100 each, in stock, unfeatured and without approved images. All changes were exercised on a private copy of the 13 products and 36 migrations on port 55476 with separate local media storage. No TEST reset or seed was used.
+
+Authenticated Chrome listing saves and protected API changes verified publishing, hiding, slug retention, Expected Sale Price updates, zero and nonzero overrides, clearing, metadata, featured placement and image revision approval. Controlled batch states on the copy verified low stock, sold-out visibility and inbound exclusion. Browser checks covered category, language, search, sort, stock, detail history and focus, empty results, delayed loads, error recovery and protected access. The scope was the publishing path, not an accounting or purchasing workflow test.
+
+Two stale views were reproduced and fixed in [the public inventory query](../src/client/public/usePublicInventory.ts). A price stayed stale on tab return, and a hidden detail stayed visible past the previous freshness window. Visible catalog and detail pages now recheck on tab return and every 30 seconds while open. A republished detail missing from the cached grid discards that grid so Back loads current server order. This is bounded refresh, not instant push. Browser regression checks and 124 targeted tests passed, along with TypeScript and the build. Actual customer image approval and language review remain owner decisions.
+
+## Phase 7.5 | Live inventory browsing
+
+[Home, Inventory and product details](../src/client/public/PublicSite.tsx) use the [anonymous catalog query](../src/client/public/usePublicInventory.ts) in all normal modes. Home and Inventory share a 30-second freshness window. URL search, type, language, in-stock and sort changes filter the same list locally. A product visit checks its public slug directly. Updated details refresh the matching cached card, and a 404 removes it without extending the list's freshness. Return navigation restores the grid, focus and scroll. Open pages do not subscribe to publication events.
+
+Home shows up to four flagged, available products and omits the section when none qualify. Prices use the returned USD cents, including zero. Only same-origin revision URLs for that slug are accepted. Missing and failed images use the existing placeholder. Empty, loading, retry and unavailable states never substitute sample listings. Inventory fixtures are imported only by the isolated browser harness. The Shows workflow is unchanged.
+
+Validation used the verified recovered TEST cluster in read-only mode and the built storefront on loopback. Two of 13 products qualified, both $100 and in stock with no approved image or featured selection. Both direct details matched. Isolated tests covered overrides, stock changes, unpublication, featured limits, image access and revocation, filters, sorting, history, responsive widths and failures. The TEST API and Vite proxy also returned the eligible catalog after the API restart. No listing edits were needed. Confirm language variants with the owner and approve actual images before live merchandising.
+
+## Phase 7.4 | Anonymous catalog contract
+
+[Read-only routes](../src/server/routes/publicCatalog.ts) accept GET and HEAD before session loading. /api/public/catalog returns { products } and /api/public/catalog/:slug returns one [CatalogProduct](../src/shared/publicCatalog.ts). Only slug, name, retail type, language, priceCents, availability, optional description, nullable imageUrl and featured cross this boundary. The current contract has no set or specification fields. Unknown and ineligible details return the same 404.
+
+Each /api/public/catalog-images/:slug/:revision.webp request checks eligibility, current image ownership, approval and revision before storage. Responses use metadata-free WebP derivatives, no-store and the public image limiter. Original media and listing management remain admin-only. The retired inventory route remains closed. The list is unpaginated for the current small catalog.
+
+## Phase 7.3 | Recovered TEST inventory listing readiness
+
+**Ready for secure catalog development. Hold live publication for owner review.** Before reading records, the identity verifier and a read-only repeatable-read transaction confirmed TEST on 127.0.0.1:55473, current_database() = double_rare_collectibles_test and transaction_read_only = on. This replaces the earlier single-record assessment. No REAL or remote data was queried.
+
+| TEST products | On hand | Effective USD | Publication decision |
+| --- | ---: | ---: | --- |
+| PRISBOX / Crystal Gatherings Booster Box | 20 | $100 | Eligible, public flag set. Confirm language and type spelling. |
+| GEM3BOX / Gem 3 Box | 20 | $100 | Eligible, public flag set. Confirm language and type spelling. |
+| GEM4BOX / GEM6BOX | 20 each | $35 / $30 | Hidden. Supply customer name, type and language before publication. |
+| PRISKEYCHAIN / SLEEPYBOX | 40 / 45 | $25 / $15 | Hidden. Same three fields missing. Confirm the correct retail type for the keychain. |
+| SLEEPY and six parent cases | 0 | Excluded | SLEEPY is inactive. Cases are purchasing units. Keep them out of the catalog. |
+
+- **Metadata and URLs.** Both eligible rows use Booster Box and Chinese. Preview filters use exact labels such as Booster box and Simplified Chinese. Confirm the actual language variant and normalize labels before integration. Both saved slugs are distinct and uniquely indexed. Rename and hide operations retain the assigned slug. The four hidden sellable rows receive slugs on validated publication.
+- **Stock and merchandising.** Six batches total 165 received less zero sold and zero converted. All six sellable active products are in stock, with zero inbound. Only 40 units belong to eligible listings. Neither is featured. Both allow sold-out display. Inbound alone yields Coming Soon and cannot qualify as in stock or featured. Featured requires eligible on-hand stock and an explicit flag.
+- **Price and images.** All six follow Expected Sale Price with no override. Zero is a valid override and clearing restores the default. No product has an assigned or approved image. Use placeholders. Approval is specific to the current image and replacement or removal clears it. The override, replacement and zero-stock cases were checked with isolated fixtures.
+- **Verification.** 34 focused publishing, inventory, pricing and authentication tests passed. The [listing writes](../src/server/routes/products.ts) exclude Expected Sale Price and batch changes. [Price resolution](../src/shared/publicInventory.ts) reads Expected Sale Price as a default. Source review found no listing fields driving inventory valuation, sales allocations, funds or accounting. No financial transactions were performed.
+
+**Integration gate.** Apply the same eligibility rules to catalog, detail, featured and image reads. Allowlist customer fields, return only effective cents and availability, and recheck ownership and current approval before serving a sanitized derivative. Keep private storage and admin guards intact. No anonymous endpoints were opened.
+
+## Phase 7.2A | Storefront Manager simplification
+
+[Storefront Manager](../src/client/pages/PublicSiteManagerPage.tsx) has three tabs. Admin saves are operational. The customer site still uses its independent introduction, preview fixtures and production empty states. Open Storefront opens the current website. It cannot preview unsaved edits.
+
+- **Homepage** edits only the introduction heading and text using the existing heroTitle and heroSubtitle fields. Before saving, the editor refreshes the protected settings record and merges only the edited fields into the full settings payload. Section order, visibility, calls to action and other hidden settings are retained. The next show comes from the existing admin schedule summary and refreshes after a Show save. Featured products and inventory categories are read-only guidance for future integration.
+- **Products** retains Manage Public Listings and bulk image uploads, including Phase 7.2 pricing, readiness, image review, metadata, featured flags and sold-out controls. Use consistent customer product types for future category shortcuts. Existing category records, ordering and product assignments remain stored independently.
+- **Shows** retains visibility, venue, location, booth and public notes. Schedule occurrences in existing Show Management. Future publication should reuse those occurrences.
+
+The active manager no longer renders Categories, Announcements, News & Updates, Content or Branding. Section ordering, visibility switches, promotional previews, hero artwork, CTA controls and sample cards are retired from this interface. Legacy content, image assets, protected endpoints and shared editor dependencies remain available to their existing consumers. No schema change is required for this refinement.
+
+The isolated browser fixture checks the three destinations, draft retention, a hidden setting changed before save, preserved section ordering, product tools and show visibility. It uses synthetic admin responses only.
+
+## Phase 7.2 | Admin inventory publishing
+
+Manage Public Listings and the product editor share customer name, type, language, price override, publication and featured settings. A reviewed listing needs a customer name, retail type, language and valid effective price. The first approved publication assigns a unique permanent slug that survives renaming and hiding. Needs review identifies incomplete active sellable listings, legacy pricing and images awaiting approval.
+
+Expected Sale Price supplies the default. An explicit override, including zero, takes precedence. Clearing an override restores automatic pricing. Inventory price edits update Expected Sale Price alone. Existing pinned prices remain overrides. A legacy listing with its default disabled and no override stays unpriced until the owner selects Use Expected Sale Price or enters an override.
+
+Only active, sellable, explicitly published products with complete details are eligible. On-hand units equal received less sold and converted. Inbound-only listings wait for receipt. Sold-out visibility is opt-in. Featured placement requires eligible on-hand stock. Each image revision requires explicit approval. Replacement or removal clears approval atomically, including bulk uploads. A listing can use a placeholder while its image awaits review.
+
+Before running this version against a business database, apply the reviewed [additive migration](../prisma/migrations/20261231000000_admin_inventory_publishing/migration.sql) through the existing environment-verified migration process, regenerate Prisma Client and restart the API. The migration adds five product fields and a unique slug index. Existing slugs and metadata start blank, and image approval and sold-out visibility start off. It contains no business-record backfill. Review existing publication flags and prices before live integration. Production record counts and image suitability require owner review.
+
+Validation used synthetic route and browser fixtures for pricing, readiness, availability, permanent URLs and image revision handling. The storefront still uses its existing fixture boundary. Anonymous catalog and media access remain deferred.
+
+## Phase 7.1 | Inventory integration review
+
+**Recommendation.** Keep the current admin catalog as the source of truth. First review existing publication flags, customer names, prices and image approvals privately. Then build one read-only, allowlisted catalog projection for Inventory, details, homepage shortcuts and featured cards. Keep the production empty states until publication is approved. This review examined source only. Live records, image contents and storage permissions were not inspected.
+
+### What is reusable and where the MVP differs
+
+| Area | Current support and smallest safe decision |
+| --- | --- |
+| Publication and copy | [Product](../prisma/schema.prisma), [product editor](../src/client/components/ProductModal.tsx) and [listing manager](../src/client/components/PublicListingManager.tsx) already support visibility, display name and short description. The [admin listing query](../src/server/routes/products.ts) intentionally includes hidden active sellable products. Require active, sellable and publicVisible together on every customer lookup. Start with approved sealed sellable units, excluding parent cases, singles and pack pools. Require a reviewed display name to avoid leaking internal names. Use optional plain-text short description. |
+| Price | Admin preview uses publicPrice first, then expectedSalePrice only when useExpectedPriceFallback permits it. Zero is valid. [Inventory price edits](../src/server/routes/inventory.ts) pin the previous fallback, even a blank one, and disable future fallback on change. Product editing is a separate write path. Review legacy fallback listings before launch. Prefer explicit publicPrice for initial publication and omit unpriced products until approved. If legacy fallback is approved, resolve it on the server only. Preserve both editing paths, compare-at and price-drop rules and all valuation logic. |
+| Filters and details | Accounting type and unit type cannot distinguish all retail formats. Visible [StorefrontCategory assignments](../prisma/schema.prisma) provide reusable names, slugs and ordering, but allow several categories per product. Agree on one public type per listing for the current single-type filter. Language, set and curated specifications lack dedicated Product fields. Collect only missing customer metadata through existing management later. Omit unknown fields and empty filters. Avoid guessing language or type from names. |
+| Availability | Use [batch helpers](../src/server/services/inventoryCost.ts) as in listing management. Sum received minus sold minus converted for on hand, purchased minus received for inbound. Count each owned batch once on its sellable unit. Exclude draft orders and converted stock. [Shared status](../src/shared/publicInventory.ts) labels 1 to 3 low, above 3 in stock, and zero or less coming soon with inbound, otherwise sold out. Initially omit inbound-only listings pending approval of Coming Soon. Keep published sold-out listings browsable and excluded by In Stock Only. Existing visibility can hide them individually. No separate per-product sold-out control was found. |
+| Homepage | [Home](../src/client/public/HomePage.tsx) takes the first four available fixtures. Reuse the listing featured flag, cap at four eligible in-stock or low-stock products and use a stable tie-breaker. Existing SiteSettings include legacy drop, coming-soon and fallback options. Confirm priority before using them. Manual ranking needs a separate decision. Build shortcuts only from eligible listings. |
+| Identity | Product.id is a stable internal join key. Unique itemId is editable. Category slugs identify categories. [Detail links](../src/client/public/PublicSite.tsx) currently use fixture slugs. Assign one unique immutable public slug per product before sharing live /inventory/:slug URLs. Keep it across renames and stock changes, never recycle it. Use it as the client key. |
+
+### Public read boundary and images
+
+[Route composition](../src/server/routes/mountApiRoutes.ts) retires /api/public/inventory and descendants with a no-store 404 before session lookup. The former catalog handler is gone. /api/products/public-listings, /api/inventory and /api/public/product-images remain ADMIN-only. Keep those boundaries. After separate approval, mount only a new same-origin, rate-limited GET catalog and exact-slug lookup with explicit field selection, bounded responses and no-store. Apply identical eligibility to list, detail, featured and media. Return the same 404 for unknown and ineligible slugs. Distinguish load failure from an empty catalog.
+
+Proposed public fields are slug, approved name, optional description, retail type, optional language and set, integer USD priceCents, availability (In stock, Low stock or Sold out), and nullable same-origin imageUrl. Return up to four ordered featured slugs referencing eligible entries. Reuse [browseInventory](../src/client/public/inventoryBrowse.ts) with the complete approved set while small. Derive filters from that set. Exclude raw database rows, internal IDs and names, pricing inputs, costs, margins, quantities, suppliers, orders, staff notes and storage metadata.
+
+[Storage](../src/server/services/productImageStorage.ts) supports one generated JPEG, PNG or WebP key per product, size, extension and signature checks, replacement and removal. [Admin media](../src/server/routes/adminMedia.ts) checks current assignment. The preview URL returned by getPublicUrl requires admin credentials. For public delivery:
+
+1. Approve the exact image revision separately. Replacement clears approval. Serve a bounded, decoded and re-encoded metadata-free derivative from private storage. Use the existing missing-image fallback until approved.
+2. Provide a dedicated same-origin read by public slug and opaque revision. Check publication, current product ownership, revision and approval before storage access, including HEAD. Resolve keys server-side. Reject stale, hidden, malformed or missing media uniformly with 404. Keep original files, bucket paths, arbitrary keys and signed storage URLs private.
+3. Use image rate limits, trusted MIME, nosniff and no-store initially. Unpublishing or replacing must block subsequent reads. Already downloaded copies cannot be recalled.
+
+### Smallest implementation sequence
+
+1. Confirm eligible units, fallback and sold-out policy, metadata mapping and featured ordering. Audit legacy records privately. Resolve only missing identifiers, metadata and revision approvals before publishing.
+2. Test the projection and media gate with synthetic records before enabling anonymous reads. Cover hidden, inactive and unsellable products, price zero versus absent, partial receipts, sales, conversion, low-stock boundaries, inbound-only, duplicate category joins, stale images, unpublication and exact response keys. Retain retired-route, admin access, pricing and inventory regression checks.
+3. Replace the fixture input behind the existing cards, detail routes and homepage. Verify deep links, filtering, empty and error states, history, production fixture exclusion and zero private requests. Keep current fixtures development-only.
+
+Future reservations require a separate server-side calculation of uncommitted on-hand stock. Preorders require independently approved inbound supply. Recheck eligibility and allocate atomically per sellable product and pickup destination when those workflows are approved. Public status, publication and Show attendance confer no pickup guarantee. Keep commitments separate from physical receipts, sales, FIFO, funds and COGS.
+
+## Public navigation refinement
+
+[PublicSite](../src/client/public/PublicSite.tsx) saves the outgoing scroll position on the current browser history entry before the existing router pushes a destination. New pages start at the top. Returning by Back or Forward restores the saved position before paint. The originating product or show receives keyboard focus on return when available. Leaving again through the header updates the saved position and drops an offscreen focus target.
+
+Inventory search, category, language, stock and sort stay in the URL. A continuous search edit still uses one history step. Back to Inventory and Back to Shows traverse the originating list entry when opened there, including after refreshing a detail. Direct, shared and homepage links fall back to the relevant public list. Native modified clicks and parent navigation highlights remain available.
+
+The isolated browser checks cover the homepage shortcuts, responsive menu dismissal, refresh, shared details, filtered product return, show return, and Back and Forward after leaving a scrolled grid through primary navigation at 375 and 1024px. These checks use synthetic data and Chrome emulation.
+
+## Phase 6 | Homepage MVP
+
+[Home](../src/client/public/HomePage.tsx) uses the existing public root, brand navigation, Manrope and theme. A short introduction precedes the next show, featured products and category shortcuts. View All Shows and View Inventory open the full pages. The [homepage styles](../src/client/public/HomePage.css) keep two columns on phones and four on wider screens.
+
+- The homepage and Shows share the Chicago schedule selector and event row. The homepage links directly to one occurrence without setting a Shows-list return marker. Optional location and hours follow the existing event display rules.
+- Private preview uses the first four available products in default Inventory order. Shared product cards link to product details and use level-three headings within Featured Products. Future featured selections and their order must be owner-controlled in admin using published products.
+- Browse Inventory uses the existing category labels and type query parameter. Unavailable categories are omitted. Development data is marked as preview content. Without published records, visitors see the introductory text, schedule and inventory availability messages and links to both pages.
+
+The isolated browser checks exercise grid widths, touch targets, show and product detail links, category filters, history and request isolation. Production verification uses a local static build with preview query parameters and no business services. Publishing and admin selection remain future work.
+
 ## Phase 5.3 | Shows MVP polish
 
 Show links now announce the full weekday, date and year for each endpoint, including ranges across New Year. The compact visible date block stays the same. Opening a show saves its occurrence slug with the list position on that history entry. Browser Back can restore the originating link and scroll position even after leaving the restored list for Inventory. A fresh visit starts at the top.
@@ -343,3 +461,55 @@ Use synthetic data and [isolated TEST guidance](../TEST_ENVIRONMENT.md). Avoid l
 Reviewed repository instructions, entry points, imports, route mounts, storage URL generation, security middleware, tests, scripts, [redesign handoff](storefront-redesign.md), [refinement review](storefront-refinement.md), [admin query guide](admin-query-guide.md), deployment and TEST documentation. Historical storefront reviews describe the previous design. Source and route composition govern this reset.
 
 The main blockers to a directory-wide deletion are admin preview imports, cached media and mixed test discovery. The owner decision is how external preview links should behave while publication is paused. Recommended default: keep the homepage link pointing at the placeholder and identify the inventory preview as temporarily unavailable. Production cache contents, external consumers and live infrastructure were outside this source audit. No runtime checks or deployment were performed.
+
+## Phase 8.1 - Show Management calendar preparation
+
+Show Management owns each occurrence by visit ID. Add or edit a planned visit to set its start (visit date), optional inclusive end, local hours, public name, venue and address, admission, event URL, table, public notes and visibility. Active and finalized visits allow customer details only. Publication changes neither sales nor lifecycle, and confer no pickup eligibility. The public calendar still uses its existing fixture and empty-state rules.
+
+Apply the show_visit_customer_details migration before starting the updated API. It snapshots existing recurring visibility and customer fields onto visits. Review inherited city/location text for complete addresses. New visits start hidden and copy recurring defaults once. Storefront Manager edits defaults only. Internal notes stay separate.
+
+The migration and authenticated create, edit, unpublish, sibling isolation and finalized-visit checks ran on a disposable recovered TEST copy. The source had no historical visits. A separate rollback check verified the migration's field copy on four synthetic visits.
+
+## Phase 8.2 - Live show calendar
+
+Home and Shows read GET /api/public/shows. Details use GET /api/public/shows/visit-:id, stable across renames and date changes. Only explicitly visible visits with a customer name qualify. The list includes ongoing shows through their last Chicago day. Previously published past shows retain a past label on direct access while published. Hidden and unknown links return 404.
+
+Both routes use public rate limits, no-store and an explicit calendar field selection. Operational notes, financial data, lifecycle and reservation decisions stay private. The storefront refreshes on focus and every 30 seconds while visible. Synthetic shows are restricted to browser tests. The verified local TEST database received the Phase 8.1 migration and returned an empty upcoming list.
+
+## Phase 8.2A - Storefront Manager Shows
+
+Shows lists occurrences by date with publication status, public name and internal recurring name. Choose a recurring show to schedule through the same visit form and endpoints as Show Management. New storefront visits start hidden with a blank public name. Recurring defaults apply to future additions only.
+
+Preview uses the same field projection and event information component as the public page, including unsaved edits. Active and finalized edits use the customer-details endpoint only. Browser checks with isolated responses cover scheduling, preview, publishing, hiding and locked saves.
+
+### Phase 8.2 integration verification
+
+The calendar and visit endpoints drive all three show surfaces. The preview and live projection share HTTPS event-link validation for organizer domains. Credentialed URLs, local hosts, IP literals and nonstandard ports are suppressed. Hours display as entered. Detail refreshes reconcile the cached upcoming list on return.
+
+An authenticated publish, edit and hide cycle on a private migrated TEST copy verified the real public API and Chrome storefront. Checks covered ongoing and past dates, the next occurrence, exact public fields, hidden links and private-note exclusion. No synthetic occurrences were added to persistent TEST.
+
+## Phase 9 - MVP launch checklist
+
+Local checks passed. Release is conditional on the following owner and environment checks. No production access was used. Earlier preview and retired-site descriptions are historical. Home uses a fixed introduction, live calendar, eligible featured listings and inventory categories. Storefront Manager now summarizes the homepage without editing the fixed introduction. Existing settings are preserved.
+
+### Required before launch
+
+- [x] Review the original three migrations and rehearse the sequence plus the financial guard repair on an isolated TEST restore. See [release gates](../DEPLOYMENT.md#storefront-release-gates).
+- [ ] Include all 38 migrations and the updated schema and application in one reviewed release. Compare target checksums, test recovery from a current authorized backup and quiesce writers. Never reset or seed live data.
+- [ ] Follow [Railway configuration](../DEPLOYMENT.md). Confirm production mode, REAL environment, both Postgres URLs targeting the intended database, HTTPS origin, session secret, private durable S3 storage and existing image objects. Remove bootstrap variables for an established admin. Verify the build, guarded migrate deploy, start command and health check in railway.json.
+- [ ] Review actual public names, types, languages, USD prices, stock and approved photos. Confirm the homepage introduction and featured choices. Review inherited visit visibility, dates, local hours, complete addresses, directions, admission and links before opening traffic. Hidden visits need explicit publication. An empty calendar or missing featured section is valid if intended.
+- [ ] After authorized rollout, check /api/health, anonymous list and detail links, image access and admin login on the final HTTPS domain. Verify private reads require authentication and a hidden visit returns 404. Health alone does not test content or storage.
+
+### Optional improvements
+
+Route titles update in the browser. The initial HTML has a brand title and favicon only, with no description, canonical URL, Open Graph or Twitter card metadata. Add route-specific metadata and approved share images if link previews matter. Confirm the final domain before generating canonical links.
+
+### Local evidence
+
+Chrome with isolated API responses passed home, inventory, detail links, history and shows at desktop and phone widths (including 320 and 1440 px). Reused Phase 7/8 TEST publishing results. The 44 targeted route, authentication and public UI tests passed, as did npm run build using local TEST configuration. Sample product and show names were absent from built JavaScript. No launch-blocking customer route or rendering defect was reproduced.
+
+### Release preparation
+
+Storefront Manager retains a read-only homepage summary and the working Products and Shows tools. Chrome verified all three tabs with no introduction inputs or settings writes. Legacy settings and protected services remain intact. A separate launch-source archive passed clean installation, build, migration replay and local production-mode route checks. No production credentials, deployment or access were used.
+
+Local source candidate: `.prisma/release9/storefront-mvp.zip` (ignored, extract into a clean directory). SHA-256: `d0da341ffb6a5ffa05b4db3527baed9ea955f48579711e068f643279827005f6`. This snapshot contains 200 source and configuration files including the 38 migration scripts. Its clean lockfile build, no-op deploy and guarded bootstrap ran on loopback TEST. Health, SPA refreshes, public reads, private denial and admin redirect passed from a non-hidden static root. Repackage if application sources change. The archive is separate from Git. A branch deployment still needs the untracked files included.

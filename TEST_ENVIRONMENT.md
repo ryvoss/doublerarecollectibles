@@ -20,33 +20,73 @@ npm run dev
 
 Open `http://localhost:5173`. The REAL API is on port 3002.
 
-## Windows PowerShell: TEST
+## Windows PowerShell: recovered local TEST
 
-The one-time setup command creates ignored `.env.test` using the same local PostgreSQL credentials as `.env`, with the database name changed to `double_rare_collectibles_test`. Inspect `.env.test` privately if your PostgreSQL setup requires a different host or port. [`.env.test.example`](.env.test.example) shows the required keys. The TEST database must be reachable as an actual separate PostgreSQL database; the reset refuses a connection that lands in another database.
+The recovered data is **not disposable**. Ignore the generic disposable-data banner for this copy. Do not run test:reset, test-seed, purchasing integration tests or business resets here. The original setup script copies the REAL host and port and changes only the database name. That is unsafe on the local Prisma Dev listener, which maps both URLs to template1. Keep the existing identity checks enabled.
 
-Terminal 1, one time:
+### Local recovery and isolation
+
+The original default Prisma Dev data directory and its .pglite.pg17.bak sibling were preserved. PostgreSQL 17.5 (PGlite) opened a disposable copy only. Both public schemas were exported separately into the private, ignored .prisma/recovery73 directory. The TEST export was imported transactionally into a fresh native PostgreSQL 17.11 cluster listening only on 127.0.0.1:55473. Only the already-existing empty public schema creation and Prisma Dev private WAL capture triggers were omitted. No business table was cleared. All 11 table counts and all 12 migration entries matched after commit.
+
+| Snapshot | Products | Orders | Lines | Batches | Sales | Fund entries | Shows | Visits | Admin accounts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recovered double_rare_collectibles_test | 13 | 2 | 6 | 6 | 0 | 2 | 1 | 0 | Auth schema absent |
+| PG17 template1 export only | 21 | 2 | 10 | 10 | 36 | 56 | 3 | 4 | 0 |
+| Current local REAL template1 | 1 | 0 | Unchecked | Unchecked | 0 | Unchecked | Unchecked | Unchecked | 1 |
+
+The old template1 export is a separate historical dataset. Do not merge it into TEST. TEST ends at 20260914160918_add_fund_location (12 migrations, 109 public columns). The older template1 ends at 20261110120000_supplier_credits (30 migrations). Both histories match repository checksums allowing Windows line endings. The active REAL listener remains localhost:51214/template1. The TEST-only .env.test sets both database URLs to the same named database on the separate cluster. The existing runtime adapter, session pool, Prisma configuration and identity verifier use this target when launched with .env.test. Keep REAL and TEST in separate shells and browser profiles because localhost cookies can overlap across ports.
+
+### Completed local upgrade
+
+After owner approval, the separate port 55474 rehearsal and then persistent TEST reached 36 migrations. The rehearsal is stopped. The pre-upgrade logical backup is in .prisma/recovery73/pre-upgrade-73.dump. All original business rows matched after upgrade, with 165 units received and no products published. Initial bootstrap created one TEST administrator only after checking the account count was zero. No reset or seed is needed.
+
+The local TEST environment specifies APP_ORIGIN=http://localhost:5174. Use that exact host and port. The TEST admin credential is protected by Windows DPAPI for the creating Windows user and machine. From the repository root in a private PowerShell window, copy the password without printing it:
 
 ```powershell
-npm run test:setup
-npm run test:reset
+$login = Import-Clixml .prisma/recovery73/test-admin.xml
+$login.GetNetworkCredential().Password | Set-Clipboard
 ```
 
-Terminal 2:
+Sign in as test-admin at http://localhost:5174/admin/login. Clear the clipboard after pasting. Keep the encrypted file private and store the password in your password manager.
+
+### Start or verify the database now
+
+Run from the repository root in a fresh PowerShell window with no inherited database or APP_ENV overrides. The local server is persistent on disk and starts manually. Keep the private recovery folder, ignored environment files and local credentials outside version control. Copy backups to secure offline storage before moving or cleaning this workspace.
 
 ```powershell
+$root = (Resolve-Path '.prisma/recovery73').Path
+& "$root/pgsql/bin/pg_ctl.exe" -D "$root/test-data" status
+if ($LASTEXITCODE -eq 3) {
+    & "$root/pgsql/bin/pg_ctl.exe" -D "$root/test-data" -l "$root/test-server.log" -w start
+}
+if ($LASTEXITCODE -ne 0) { throw 'Check the isolated PostgreSQL server' }
+node --env-file=.env.test scripts/verify-database-identity.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Stop: unexpected database' }
+node --env-file=.env.test node_modules/prisma/build/index.js migrate status --config prisma7.config.ts
+```
+
+Expect double_rare_collectibles_test. Expect all 36 migrations to be current at the upgraded checkpoint. Do not run a bare Prisma command because dotenv defaults to REAL. The existing test reset requires the REAL port and is intentionally incompatible with this isolated listener.
+
+### Start the TEST application
+
+Terminal 1, after the checks above report a current schema:
+
+```powershell
+node --env-file=.env.test scripts/verify-database-identity.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Unexpected database' }
+node --env-file=.env.test node_modules/prisma/build/index.js migrate status --config prisma7.config.ts
+if ($LASTEXITCODE -ne 0) { throw 'Review pending migrations first' }
 npm run server:test
 ```
 
-Terminal 3:
+Terminal 2, in the same project:
 
 ```powershell
 npm run dev:test
 ```
 
-Open `http://localhost:5174`. The TEST API is on port 3003. To restore the same disposable scenario later, stop the TEST API and run `npm run test:reset`, then restart the TEST API.
+Open http://localhost:5174 and confirm the TEST banner and API port 3003. Stop the API and UI with Ctrl+C before stopping this cluster:
 
-`test:reset` verifies `APP_ENV=TEST`, the exact URL database name, that it differs from `.env`, and `SELECT current_database()` before applying migrations or deleting records. It creates the named TEST database if needed, applies existing migrations to it, truncates only TEST business tables, and seeds deterministic data. Migration history and the REAL database are untouched. The old `scripts/reset-business-data.ts` is a separate, explicitly confirmed real-data reset and is not called by TEST scripts.
-
-The seed includes sealed products and a case catalog entry, three finalized orders and one draft, nine sales across May–September 2026, two recurring Shows with four finalized visits, Cash and Digital Singles snapshots and fund entries, FIFO sale allocations, and current stock including a sold-out product. Reports trends and comparisons use these real records.
-
-**Current local PostgreSQL limitation:** This workspace's existing `localhost:51214` endpoint reports `template1` even when the connection URL names `double_rare_collectibles_test`. The reset guard therefore stops before migrations or seed. Configure `.env.test` to use a PostgreSQL listener that honors the database name, then rerun `npm run test:reset`. Do not bypass the guard or point `.env.test` at `template1`.
+```powershell
+& ".\.prisma\recovery73\pgsql\bin\pg_ctl.exe" -D ".\.prisma\recovery73\test-data" -m smart -w stop
+```
